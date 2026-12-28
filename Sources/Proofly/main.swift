@@ -1,0 +1,43 @@
+import AppKit
+import SwiftUI
+import ProoflyCore
+
+let arguments = Array(CommandLine.arguments.dropFirst())
+if arguments.first == "--check" {
+    let engine = Engine()
+    Task {
+        // Two texts at a time: the server has two slots.
+        let texts = Array(arguments.dropFirst())
+        try? await engine.start()
+        await withTaskGroup(of: Void.self) { group in
+            for worker in 0..<2 {
+                group.addTask {
+                    for index in stride(from: worker, to: texts.count, by: 2) {
+                        var report = "in       \(texts[index])\n"
+                        for kind in [CheckKind.fix, .improve] {
+                            let started = Date()
+                            let result: String
+                            do { result = try await engine.check(texts[index], kind: kind, language: .english) ?? "<rejected>" }
+                            catch { result = "error: \(error.localizedDescription)" }
+                            let seconds = String(format: "%.2fs", Date().timeIntervalSince(started))
+                            report += "\(kind == .fix ? "fix    " : "improve") \(seconds)  \(result)\n"
+                        }
+                        print(report)
+                    }
+                }
+            }
+        }
+        await engine.stop()
+        exit(0)
+    }
+    dispatchMain()
+}
+
+MainActor.assumeIsolated {
+    let app = NSApplication.shared
+    let controller = AppController()
+    app.delegate = controller
+    app.setActivationPolicy(.accessory)
+    if arguments.first == "--e2e" { EndToEnd.run(controller, screenshot: arguments.dropFirst().first) }
+    withExtendedLifetime(controller) { app.run() }
+}

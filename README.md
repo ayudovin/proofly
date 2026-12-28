@@ -1,0 +1,87 @@
+# Proofly
+
+A small, private writing assistant for macOS. Proofly sits in the menu bar, watches the paragraph you are typing,
+and suggests corrected and better-worded versions. The language model runs on your Mac, so your text never leaves it.
+
+<img src="docs/popup.png" width="380" alt="Proofly popup with corrected mistakes and a better version of a sentence">
+
+This is an early version. It checks **English** only.
+
+## Install
+
+You need a Mac with Apple silicon, macOS 14 or later, the Xcode Command Line Tools and [Homebrew](https://brew.sh).
+Proofly has been tried only on macOS 27 with an M3 Pro. The model uses about 3 GB of memory while loaded.
+
+```sh
+git clone https://github.com/ayudovin/Proofly.git
+cd Proofly
+./setup.sh    # installs llama.cpp and downloads the model (2.7 GB)
+./build.sh
+open build/Proofly.app
+```
+
+Then allow Proofly in System Settings → Privacy & Security → Device Control and Data Access
+(called Accessibility in older versions of macOS). It needs this to read and replace text in other apps.
+
+## Use
+
+Type a few words in English and pause for about a second. When a suggestion appears:
+
+| Shortcut | Action |
+| --- | --- |
+| `⌃⌥F` | Fix mistakes |
+| `⌃⌥G` | Use better version |
+| `⌃⌥⌫` | Dismiss |
+
+The menu bar icon lets you turn Proofly off, for one app or everywhere, and start it at login.
+"Try It Out…" opens a window that works without the permission.
+
+## Privacy
+
+- The model server listens on `127.0.0.1` only and requires a random key generated at each launch.
+- Proofly makes no other network requests. Only `setup.sh` downloads anything.
+- Your text is not logged or written to disk. Recent suggestions are kept in memory until you quit.
+- Fields that macOS marks as secure, such as passwords, are skipped. Terminals, code editors and password managers are off by default.
+- If an app ignores a direct replacement, Proofly pastes through the clipboard and then restores its contents.
+
+## Limitations
+
+- Suggestions can be wrong or miss mistakes. Read them before accepting.
+- Tried by hand in TextEdit and Telegram. Other apps may not share their text; Google Docs usually does not.
+- Only the paragraph around the cursor is checked, up to 1,200 characters.
+- Replacing text in rich text editors may drop formatting inside the paragraph.
+
+## Troubleshooting
+
+**No suggestions after rebuilding.** The default build has no stable signature, so macOS treats each rebuild as a new app,
+even though the old switch still looks on. Remove Proofly from the permission list with "−", open it again and allow it.
+To avoid this, build with your own certificate: `SIGN_IDENTITY="Apple Development: …" ./build.sh`
+
+**Use another model.** Any GGUF chat model that llama.cpp supports can be tried:
+`defaults write local.proofly.app modelPath /path/to/model.gguf`
+
+## Development
+
+| Path | What it does |
+| --- | --- |
+| `Sources/ProoflyCore` | Paragraph selection, language detection, prompts, diff. No UI. |
+| `Sources/Proofly/Engine.swift` | Starts llama-server and sends requests |
+| `Sources/Proofly/FocusedField.swift`, `FieldMonitor.swift` | Read and replace text through the Accessibility API |
+| `Sources/Proofly/Popup.swift`, `AppController.swift` | Popup, menu and app state |
+
+```sh
+swift run CoreChecks                                    # logic checks, no model needed
+.build/release/Proofly --check "I has a apple"          # try the model on some text
+build/Proofly.app/Contents/MacOS/Proofly --e2e          # type, suggest and replace in Proofly's own window
+```
+
+**Adding a language:** add it to `Language.enabled` in `Language.swift` and give it a few worked examples in
+`Prompts.examples`. Check the results on sentences that are not in the examples.
+
+Issues and pull requests are welcome. For a problem in some app, please include its name and version,
+but not private text.
+
+## License
+
+[MIT](LICENSE). The model, [Qwen3.5-4B](https://huggingface.co/unsloth/Qwen3.5-4B-GGUF), and
+[llama.cpp](https://github.com/ggml-org/llama.cpp) are downloaded separately under their own licenses (Apache 2.0 and MIT).
