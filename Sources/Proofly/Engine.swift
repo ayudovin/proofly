@@ -5,7 +5,7 @@ enum EngineError: LocalizedError {
     case noServer, noModel(String), didNotStart, badResponse
     var errorDescription: String? {
         switch self {
-        case .noServer: return "llama-server not found. Install it with: brew install llama.cpp"
+        case .noServer: return "The language engine is missing. Download or build Proofly again."
         case .noModel(let path): return "Model file not found: \(path)"
         case .didNotStart: return "The model did not start"
         case .badResponse: return "The model returned an invalid response"
@@ -15,10 +15,18 @@ enum EngineError: LocalizedError {
 
 /// Runs llama-server as a child process, reachable only from this Mac and only with a random key.
 actor Engine {
-    static var modelPath: String {
-        UserDefaults.standard.string(forKey: "modelPath")
-            ?? NSHomeDirectory() + "/Library/Application Support/Proofly/models/Qwen3.5-4B-Q4_K_M.gguf"
+    /// Where the standard model is downloaded to.
+    static var modelFolder: URL {
+        URL(fileURLWithPath: UserDefaults.standard.string(forKey: "modelFolder")
+            ?? NSHomeDirectory() + "/Library/Application Support/Proofly/models")
     }
+
+    /// The user's own model, or the standard one.
+    static var modelPath: String {
+        UserDefaults.standard.string(forKey: "modelPath") ?? ModelFile.standard.location(in: modelFolder).path
+    }
+
+    static var hasModel: Bool { FileManager.default.fileExists(atPath: modelPath) }
 
     private var process: Process?
     private var starting: Task<Void, Error>?
@@ -84,7 +92,8 @@ actor Engine {
     }
 
     private func launch() async throws {
-        let candidates = ["/opt/homebrew/bin/llama-server", "/usr/local/bin/llama-server"]
+        // The app carries its own copy. Homebrew's is for running without the app bundle, as in `swift run`.
+        let candidates = [Bundle.main.bundlePath + "/Contents/Helpers/llama-server", "/opt/homebrew/bin/llama-server"]
         guard let server = candidates.first(where: FileManager.default.isExecutableFile) else { throw EngineError.noServer }
         let model = Self.modelPath
         guard FileManager.default.fileExists(atPath: model) else { throw EngineError.noModel(model) }

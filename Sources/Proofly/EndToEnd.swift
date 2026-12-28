@@ -1,7 +1,8 @@
 import AppKit
 import ProoflyCore
 
-/// `Proofly --e2e [popup.png]`: types into the app's own window, waits for the popup, applies both kinds of suggestion.
+/// `Proofly --e2e [popup.png]`: types into the app's own window, waits for the popup and applies the fix.
+/// Downloads the model first if it is missing. Add `-modelFolder <folder>` to test that without touching the real one.
 @MainActor
 enum EndToEnd {
     static func run(_ controller: AppController, screenshot: String?) {
@@ -18,7 +19,17 @@ enum EndToEnd {
                 }
                 return condition()
             }
-            try? await controller.engine.start()
+            if !Engine.hasModel {
+                print("downloading the model, \(controller.setup.file.partialSize(in: Engine.modelFolder)) bytes already there")
+                controller.setup.startDownload()
+                _ = await wait(1800, until: {
+                    if case .failed = controller.setup.model { return true }
+                    return controller.setup.model == .ready
+                })
+                guard controller.setup.model == .ready else { finish("FAIL: \(controller.setup.model)", 1) }
+                print("model ready")
+            }
+            do { try await controller.engine.start() } catch { finish("FAIL: \(error.localizedDescription)", 1) }
             controller.showTryWindow()
             let view = controller.tryText!
             view.string = "Keep this line.\n\n"

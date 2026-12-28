@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import ProoflyCore
 
@@ -42,6 +43,46 @@ check("ignores German", Language.detect("Ich möchte morgen mit dir ins Kino geh
 check("strips tags", Prompts.accept("<text>\nI went home.\n</text>", for: "I goed home.", kind: .fix) == "I went home.")
 check("rejects an answer instead of a fix", Prompts.accept("Paris, of course!!!", for: "what is capital of France", kind: .fix) == nil)
 check("rejects runaway output", Prompts.accept(String(repeating: "a ", count: 99), for: "short text here", kind: .improve) == nil)
+
+// Downloads, against a local server.
+let model = Data((0..<3_000_000).map { UInt8(truncatingIfNeeded: $0 &* 31 ^ ($0 >> 8)) })
+let server = try await TestServer(body: model)
+let digest = SHA256.hash(data: model).map { String(format: "%02x", $0) }.joined()
+let scratch = FileManager.default.temporaryDirectory.appending(path: "proofly-checks-\(UUID().uuidString)")
+func attempt(_ folder: String, sha256: String = digest) async -> Error? {
+    let file = ModelFile(name: "m.gguf", url: server.url, size: Int64(model.count), sha256: sha256)
+    do { try await ModelDownloader.download(file, to: scratch.appending(path: folder)) { _ in }; return nil } catch { return error }
+}
+func saved(_ folder: String, _ name: String = "m.gguf") -> Data? { try? Data(contentsOf: scratch.appending(path: "\(folder)/\(name)")) }
+
+var problem = await attempt("a")
+check("downloads a file", problem == nil && saved("a") == model && saved("a", "m.gguf.part") == nil)
+server.mode = .cutShort
+problem = await attempt("b")
+check("reports a cut connection", problem != nil && saved("b") == nil)
+let kept = saved("b", "m.gguf.part")?.count ?? 0
+server.mode = .ranges
+problem = await attempt("b")
+check("continues where it stopped", kept > 0 && kept < model.count && problem == nil && saved("b") == model
+    && server.requests.last!.lowercased().contains("range: bytes=\(kept)-"))
+server.mode = .cutShort
+_ = await attempt("c")
+server.mode = .noRanges
+problem = await attempt("c")
+check("starts over if the server cannot continue", problem == nil && saved("c") == model)
+server.mode = .ranges
+problem = await attempt("d", sha256: "00")
+check("removes a damaged file", problem as? DownloadError == .wrongChecksum && saved("d") == nil && saved("d", "m.gguf.part") == nil)
+server.mode = .missing
+problem = await attempt("e")
+check("reports a server error", problem as? DownloadError == .http(404))
+server.mode = .stall
+let stopped = Task { await attempt("f") }
+try await Task.sleep(for: .milliseconds(500))
+stopped.cancel()
+problem = await stopped.value
+check("can be cancelled and keeps its progress", problem is CancellationError && (saved("f", "m.gguf.part")?.count ?? 0) > 0)
+try? FileManager.default.removeItem(at: scratch)
 
 print(failures == 0 ? "All checks passed" : "\(failures) failed")
 exit(failures == 0 ? 0 : 1)
