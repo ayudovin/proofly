@@ -38,6 +38,7 @@ MainActor.assumeIsolated {
     let controller = AppController()
     app.delegate = controller
     app.setActivationPolicy(.accessory)
+    if arguments.first == "--setup-snapshots", arguments.count > 1 { SetupSnapshots.run(to: arguments[1]) }
     if arguments.first == "--e2e" { EndToEnd.run(controller, screenshot: arguments.dropFirst().first) }
     withExtendedLifetime(controller) { app.run() }
 }

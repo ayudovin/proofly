@@ -1,9 +1,10 @@
 import AppKit
 import ServiceManagement
+import SwiftUI
 import ProoflyCore
 
 @MainActor
-final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
+final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelegate {
     /// Code, shells and secrets: suggestions there are noise or a privacy risk.
     nonisolated static let skippedByDefault: Set<String> = [
         "com.apple.Terminal", "com.googlecode.iterm2", "com.mitchellh.ghostty", "dev.warp.Warp-Stable", "net.kovidgoyal.kitty",
@@ -24,6 +25,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var status = "Starting the model…"
     private var lastApp: NSRunningApplication?
     private var tryWindow: NSWindow?
+    let setup = SetupState()
+    private var setupWindow: NSWindow?
     private(set) var tryText: NSTextView?
 
     private var enabled: Bool {
@@ -60,10 +63,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(appActivated), name: NSWorkspace.didActivateApplicationNotification, object: nil)
         lastApp = NSWorkspace.shared.frontmostApplication
         if enabled { resume() }
-        if !CommandLine.arguments.contains("--e2e"), !AXIsProcessTrusted() {
-            AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
-            showTryWindow()
+        setup.modelReady = { [weak self] in
+            guard let self, self.enabled else { return }
+            self.resume()
         }
+        if !CommandLine.arguments.contains("--e2e"), !setup.isComplete { showSetup() }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -77,6 +81,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func resume() {
         monitor.start()
+        guard Engine.hasModel else { status = "Setup is not finished"; return }
+        status = "Starting the model…"
         Task {
             do { try await engine.start(); status = "Ready" } catch { status = error.localizedDescription }
         }
@@ -84,7 +90,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func check(_ field: FocusedField, _ target: TextTarget) {
         reset()
-        guard enabled, !dismissed.contains(target.text), let language = Language.detect(target.text) else { return }
+        guard enabled, Engine.hasModel, !dismissed.contains(target.text), let language = Language.detect(target.text) else { return }
         current = (field, target)
         if let known = cache[target.text] {
             show(Suggestion(original: target.text, fix: known.fix, improved: known.improved))
@@ -198,7 +204,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
             menu.addItem(item)
         }
         add(enabled ? status : "Off", nil)
-        if !AXIsProcessTrusted() { add("Allow Access to Text in Apps…", #selector(openPermission)) }
+        setup.refresh()
+        if !setup.isComplete { add("Finish Setup…", #selector(showSetup)) }
         menu.addItem(.separator())
         add("Check Text", #selector(toggleEnabled), on: enabled)
         if let app = lastApp, let id = app.bundleIdentifier {
@@ -232,9 +239,23 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         } catch { NSAlert(error: error).runModal() }
     }
 
-    @objc private func openPermission() {
-        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
+    @objc private func showSetup() {
+        if setupWindow == nil {
+            let view = SetupView(state: setup, tryIt: { [weak self] in self?.showTryWindow() }, close: { [weak self] in self?.setupWindow?.close() })
+            let window = NSWindow(contentViewController: NSHostingController(rootView: view))
+            window.styleMask = [.titled, .closable]
+            window.title = "Proofly Setup"
+            window.isReleasedWhenClosed = false
+            window.delegate = self
+            window.center()
+            setupWindow = window
+        }
+        setup.watch()
+        NSApp.activate(ignoringOtherApps: true)
+        setupWindow?.makeKeyAndOrderFront(nil)
     }
+
+    func windowWillClose(_ notification: Notification) { setup.unwatch() }
 
     @objc func showTryWindow() {
         if tryWindow == nil {
