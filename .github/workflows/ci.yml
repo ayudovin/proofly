@@ -21,3 +21,4 @@ jobs:
       - run: ./scripts/settings-copy-test.sh
       - run: ./build.sh
       - run: ./scripts/release-signing-test.sh
+      - run: ./scripts/update-test.sh
