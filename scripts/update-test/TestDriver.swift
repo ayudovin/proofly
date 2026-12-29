@@ -67,6 +67,7 @@ enum TestDriver {
             guard let button = buttons.first(where: { $0.title == argument && $0.isEnabled && !$0.isHiddenOrHasHiddenAncestor }) else { return reply("FAIL no such button") }
             reply("ok")
             button.performClick(nil)
+        case "close": windows().forEach { $0.performClose(nil) }; reply("ok")
         case "download": controller.setup.startDownload(); reply("ok")
         case "pause": controller.setup.pauseDownload(); reply("ok")
         case "model": reply("\(controller.setup.model)")

@@ -138,6 +138,7 @@ offers() { tell menu; case "$answer" in *"$1"*) ;; *) return 1 ;; esac; }
 press() { until_true "${2:-20}" tell "press $1" || { tell windows; fail "no button $1 in: $answer"; }; }
 requests() { grep -c "$1" "$dir/requests" || true; }  # appcast.xml or Proofly.dmg
 focus() { grep -c took-focus "$dir/app.log" || true; }
+focused() { [ "$(focus)" -gt 0 ]; }
 starts() { grep -c " $1 start " "$dir/app.log" || true; }
 started() { [ "$(starts "$1")" -gt "$2" ]; }
 set_feed() { cp "$work/feed/${1:-appcast.xml}" "$dir/www/appcast.xml"; cp "$work/www/Proofly.dmg" "$dir/www/"; }
@@ -198,7 +199,9 @@ if part consent; then
     tell "choose Check for Updates…"
     until_true 10 shows "Install Update" || fail "a check by hand finds nothing: $answer"
     [ "$(requests appcast.xml)" = 1 ] && [ "$(requests Proofly.dmg)" = 0 ] || fail "wrong requests: $(cat "$dir/requests")"
-    press "Remind Me Later"; sleep 3
+    # Without automatic checks, Sparkle has no Remind Me Later here.
+    tell close; sleep 3
+    if shows "Install Update"; then fail "the window about the update stays open"; fi
     [ "$(requests .)" = 1 ] || fail "more requests after a check by hand"
     ok "a check by hand asks once and downloads nothing before the user agrees"
     tell "choose Check for Updates Automatically"
@@ -222,6 +225,8 @@ fi
 # --- Focus
 
 if part focus; then
+    # No app can take the focus then, so the test would pass without a reason.
+    if ioreg -n Root -d 1 -a | grep -A1 CGSSessionScreenIsLocked | grep -q '<true/>'; then fail "the screen is locked, so the focus cannot be tested"; fi
     fresh
     defaults write "$id" SUEnableAutomaticChecks -bool true
     launch  # never checked before, so it checks right away, which is when Sparkle would take the focus
@@ -240,7 +245,9 @@ if part focus; then
     ok "an available update shows only a menu item: no window, no focus, no download"
     tell "choose Update Available"
     until_true 10 shows "Install Update" || fail "the menu item does not show the update: $answer"
-    if offers "Update Available"; then fail "the menu item stays after the user saw the update"; fi
+    until_true 5 focused || fail "the test does not notice when the copy takes the focus"
+    seen() { ! offers "Update Available"; }
+    until_true 5 seen || fail "the menu item stays after the user saw the update"
     press "Remind Me Later"; quit
     ok "the menu item shows the update"
 fi
@@ -288,7 +295,7 @@ if part refuse; then
     ok "an automatic check of a changed feed is silent"
     set_feed; tell "choose Check for Updates…"
     until_true 10 shows "Install Update" || fail "the right feed no longer works: $answer"
-    press "Remind Me Later"; quit
+    tell close; quit
 fi
 
 # --- A paused download
