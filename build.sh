@@ -8,14 +8,22 @@ set -e
 case "$RELEASE_KEYCHAIN" in ''|/*) ;; *) RELEASE_KEYCHAIN=$PWD/$RELEASE_KEYCHAIN ;; esac
 cd "$(dirname "$0")"
 ROOT=$PWD
+# A release gets a small fixed environment, because variables such as SWIFT_EXEC change what is built.
+# With KEEP_UNLOCKED=1, a finished release leaves the keychain open for a next step, which must then lock it.
+if [ "$1" = --release ]; then
+    exec /usr/bin/env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin LC_ALL=C HOME="$HOME" TMPDIR="${TMPDIR:-/tmp}" SSH_AUTH_SOCK="$SSH_AUTH_SOCK" \
+        RELEASE_KEYCHAIN="$RELEASE_KEYCHAIN" KEEP_UNLOCKED="$KEEP_UNLOCKED" \
+        /bin/sh "$ROOT/build.sh" --fixed-environment "$@"
+fi
+[ "$1" != --fixed-environment ] || shift
 RELEASE=
 APP=$ROOT/build/Proofly.app
 case "$*" in
     "") ;;
     --release)
         RELEASE=1
-        APP=$ROOT/build/release/Proofly.app
-        rm -rf "$ROOT/build/release" ;;  # a refused release must not leave an earlier one
+        APP=$ROOT/build/release.unfinished/Proofly.app  # moved to build/release at the very end
+        rm -rf "$ROOT/build/release" "$ROOT/build/release.unfinished" ;;  # a refused release must not leave an earlier one
     *) echo "Usage: ./build.sh [--release]" >&2; exit 1 ;;
 esac
 [ "$(uname -m)" = arm64 ] || { echo "Proofly needs a Mac with Apple silicon." >&2; exit 1; }
@@ -26,6 +34,8 @@ if [ -n "$RELEASE" ]; then
     COMMIT=$(git rev-parse HEAD)
     changes=$(git status --porcelain --untracked-files=all)
     [ -z "$changes" ] || { printf 'A release is built only from committed files. Commit or remove these first:\n%s\n' "$changes" >&2; exit 1; }
+    hidden=$(git ls-files -v | sed -n 's/^[a-zS] //p')
+    [ -z "$hidden" ] || { printf 'Git is told to ignore changes in these files. Undo that with git update-index --no-assume-unchanged or --no-skip-worktree:\n%s\n' "$hidden" >&2; exit 1; }
 
     SIGN=$(git show "$COMMIT:release-certificate.env" | value_of CERTIFICATE_SHA1)
     case "$SIGN" in
@@ -41,13 +51,20 @@ if [ -n "$RELEASE" ]; then
 
     . ./scripts/private-keychain-home.sh
     SOURCE=
-    UNFINISHED=1
-    # A release that fails halfway must not leave an app that looks finished.
+    UNLOCKED=1
+    lock_keychain() {
+        [ -n "$UNLOCKED" ] || return 0
+        UNLOCKED=
+        security lock-keychain "$RELEASE_KEYCHAIN" || { echo "Could not lock $RELEASE_KEYCHAIN. Delete it." >&2; return 1; }
+    }
     clean() {
         cd "$ROOT"
+        failed=
+        lock_keychain || failed=1
         [ -z "$SOURCE" ] || rm -rf "$SOURCE"
-        [ -z "$UNFINISHED" ] || rm -rf "$ROOT/build/release"
-        remove_private_home || exit 1
+        rm -rf "$ROOT/build/release.unfinished"
+        remove_private_home || failed=1
+        [ -z "$failed" ] || exit 1
     }
     trap clean EXIT
     trap 'exit 1' INT TERM HUP
@@ -61,6 +78,7 @@ if [ -n "$RELEASE" ]; then
     git archive --output="$SOURCE/source.tar" "$COMMIT"
     tar -xf "$SOURCE/source.tar" -C "$SOURCE"
     cd "$SOURCE"
+    rm -rf .build  # everything in it is made new
 else
     SIGN="${SIGN_IDENTITY:--}"
 fi
@@ -70,7 +88,7 @@ LLAMA=b13368
 LLAMA_SHA256=615d610946ca893197d29d6fe4fced29db4a65aafc06c6883617902cdf8b066c
 CACHE=.build/llama-$LLAMA
 ARCHIVE=$ROOT/$CACHE.tar.gz
-if [ ! -f "$CACHE/llama-server" ]; then  # always true for a release
+if [ -n "$RELEASE" ] || [ ! -f "$CACHE/llama-server" ]; then
     mkdir -p .build "$ROOT/.build"
     if [ ! -f "$ARCHIVE" ]; then
         curl -fL --retry 3 -o "$ARCHIVE.part" "https://github.com/ggml-org/llama.cpp/releases/download/$LLAMA/llama-$LLAMA-bin-macos-arm64.tar.gz"
@@ -128,7 +146,9 @@ if [ -n "$RELEASE" ]; then
     # What macOS remembers with the permission. It must stay the same in every release.
     codesign --verify -R="identifier \"io.github.ayudovin.proofly\" and certificate leaf = H\"$SIGN\"" "$APP"
     remove_private_home
-    UNFINISHED=
+    if [ -n "$KEEP_UNLOCKED" ]; then UNLOCKED=; else lock_keychain; fi
+    mv "$ROOT/build/release.unfinished" "$ROOT/build/release"
+    APP=$ROOT/build/release/Proofly.app
     echo "Signed with the certificate $SIGN, built from $COMMIT"
 fi
 echo "Built ${APP#"$ROOT/"} $VERSION ($BUILD)"

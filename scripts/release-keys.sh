@@ -13,7 +13,7 @@ set -euo pipefail
 set +xva  # no tracing, which would print secrets, and no automatic export to other programs
 export LC_ALL=C  # the character ranges below depend on the language otherwise
 umask 077
-unset PASSWORD KEY CERTIFICATE UPDATE_KEY AGAIN ONCE KEYCHAIN_PASSWORD
+unset PASSWORD KEY CERTIFICATE UPDATE_KEY AGAIN ONCE KEYCHAIN_PASSWORD CDPATH
 NAME="Proofly Release"
 OPENSSL=/usr/bin/openssl
 here=$(cd "$(dirname "$0")" && pwd)
@@ -22,7 +22,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 fail() { echo "$1" >&2; exit 1; }
 usage() { sed -n '4,7s/^# *//p' "$0" >&2; exit 1; }
 
-temp=$(mktemp -d)
+temp=$(mktemp -d "${TMPDIR:-/tmp}/proofly-keys.XXXXXX")
 terminal=$(stty -g 2>/dev/null) || terminal=
 unfinished=
 clean() {
@@ -88,11 +88,12 @@ refuse_repository() {  # full path of a folder
     done
 }
 
-prepare_folder() {  # checks the new folder and asks for its password
+prepare_folder() {  # checks the new folder, sets NEW_FOLDER to its real path and asks for its password
     local parent
     [ ! -e "$1" ] && [ ! -L "$1" ] || fail "$1 already exists. Existing keys are never replaced, so choose a new folder."
-    parent=$(cd "$(dirname "$1")" && pwd -P) || fail "The folder around $1 does not exist."
+    parent=$(cd -P "$(dirname "$1")" && pwd -P) || fail "The folder around $1 does not exist."  # -P: with a link before "..", as mkdir does it
     refuse_repository "$parent"
+    NEW_FOLDER=$parent/$(basename "$1")
 
     [ ! -t 0 ] || echo "Choose a password of at least 20 characters that no other key has, and keep it in a password manager. Without it the backup is useless." >&2
     read_password "Password" PASSWORD
@@ -104,11 +105,11 @@ prepare_folder() {  # checks the new folder and asks for its password
     mkdir "$temp/new"
 }
 
-save_folder() {  # new folder, name of the backup
-    mkdir "$1"  # fails if it appeared in the meantime
-    cp "$temp/new/$2" "$temp/new/public.txt" "$1/"
-    cat "$1/public.txt"
-    echo "Saved the encrypted backup $1/$2. Copy it to two other places, one of them offline, and away from its password."
+save_folder() {  # name of the backup
+    mkdir "$NEW_FOLDER"  # fails if it appeared in the meantime
+    cp "$temp/new/$1" "$temp/new/public.txt" "$NEW_FOLDER/"
+    cat "$NEW_FOLDER/public.txt"
+    echo "Saved the encrypted backup $NEW_FOLDER/$1. Copy it to two other places, one of them offline, and away from its password."
 }
 
 create_certificate() {
@@ -136,7 +137,7 @@ C
     open_certificate "$temp/new/$backup"
     [ "$made" = "$KEY$CERTIFICATE" ] || fail "The backup could not be read back. Nothing was saved."
     show_certificate > "$temp/new/public.txt"
-    save_folder "$1" "$backup"
+    save_folder "$backup"
 }
 
 create_update_key() {
@@ -147,13 +148,13 @@ create_update_key() {
     open_update_key "$temp/new/$backup"
     [ "$made" = "$UPDATE_KEY" ] || fail "The backup could not be read back. Nothing was saved."
     show_update_key > "$temp/new/public.txt"
-    save_folder "$1" "$backup"
+    save_folder "$backup"
 }
 
 restore() {
     local keychain=$2 folder result
     [ ! -e "$keychain" ] && [ ! -L "$keychain" ] || fail "$keychain already exists. Existing keys are never replaced, so choose a new name."
-    folder=$(cd "$(dirname "$keychain")" && pwd -P) || fail "The folder around $keychain does not exist."
+    folder=$(cd -P "$(dirname "$keychain")" && pwd -P) || fail "The folder around $keychain does not exist."
     refuse_repository "$folder"
     keychain=$folder/$(basename "$keychain")
     case "$keychain" in *[!A-Za-z0-9\ /._-]*) fail "Use only letters, digits, spaces and . _ - in the path of the keychain." ;; esac
@@ -174,7 +175,7 @@ restore() {
     unfinished=$keychain
     result=$(printf '%s\n' \
         "create-keychain -p $KEYCHAIN_PASSWORD \"$keychain\"" \
-        "set-keychain-settings -l -u -t 1800 \"$keychain\"" \
+        "set-keychain-settings -l -u -t 600 \"$keychain\"" \
         "import \"$temp/import.pem\" -k \"$keychain\" -t priv -f pkcs8 -w -x -P $ONCE -T /usr/bin/codesign" \
         "import \"$temp/certificate.pem\" -k \"$keychain\" -t cert -f x509" \
         "set-key-partition-list -S apple: -s -k $KEYCHAIN_PASSWORD \"$keychain\"" | HOME="$PRIVATE_HOME" /usr/bin/security -i 2>&1) || true
@@ -186,7 +187,7 @@ restore() {
     unfinished=
 
     show_certificate
-    echo "Restored the certificate to $keychain. It locks after 30 minutes without use or when the Mac sleeps, and cannot be unlocked."
+    echo "Restored the certificate to $keychain. It locks after a release, after 10 minutes without use or when the Mac sleeps, and cannot be unlocked."
     echo "Delete it after the release, and restore it again for the next one."
 }
 
