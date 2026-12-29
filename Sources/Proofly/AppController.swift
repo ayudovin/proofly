@@ -53,7 +53,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
         let own = ProcessInfo.processInfo.processIdentifier
         monitor.shouldWatch = { app in
             // Our own window works without the permission; everything else needs it.
-            app.processIdentifier == own || (AXIsProcessTrusted() && !AppController.isSkipped(app.bundleIdentifier))
+            app.processIdentifier == own || (!AppController.isSkipped(app.bundleIdentifier) && TextAccess.covers(app.bundleIdentifier))
         }
         monitor.onChange = { [weak self] in MainActor.assumeIsolated { self?.reset() } }
         monitor.onPause = { [weak self] field, target in MainActor.assumeIsolated { self?.check(field, target) } }
@@ -291,6 +291,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
         add("Check Text", #selector(toggleEnabled), on: enabled)
         if let app = lastApp, let id = app.bundleIdentifier {
             add("Check in \(app.localizedName ?? id)", #selector(toggleApp), on: !Self.isSkipped(id))
+            // Otherwise the item above looks on while nothing happens.
+            if setup.access == .chosenApps, !Self.isSkipped(id), !TextAccess.covers(id) {
+                add("Allow in \(app.localizedName ?? id)…", #selector(showSetup))
+            }
         }
         add("Launch at Login", #selector(toggleLogin), on: SMAppService.mainApp.status == .enabled)
         menu.addItem(.separator())

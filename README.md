@@ -24,8 +24,26 @@ On first launch, Proofly helps you with the two remaining steps:
 <img src="docs/setup.png" width="480" alt="Proofly setup window: download the language model, then allow access to text in other apps">
 
 1. **Download the model** (2.7 GB). You can pause it, and it continues where it stopped.
-2. **Allow access** in System Settings → Privacy & Security → Device Control and Data Access
-   (called Accessibility in older versions of macOS). Proofly needs this to read and replace text in other apps.
+2. **Allow access** in System Settings → Privacy & Security. Proofly needs this to read and replace text in other apps.
+   The setup window has the steps for your version of macOS:
+
+   | macOS | List | What to do |
+   | --- | --- | --- |
+   | 15 and 26 | Accessibility | Turn on Proofly |
+   | 27.0 to 27.2 | Device Control and Data Access | Turn on Proofly |
+   | 27.3 and later | System & App Protection Override | Click +, choose Proofly, then pick one of the two ways below |
+
+On macOS 27.3 and later, you decide how much Proofly may do:
+
+<img src="docs/setup-27.3.png" width="480" alt="Proofly setup window on macOS 27.3: add Proofly to System &amp; App Protection Override, then choose apps">
+
+- **Choose Apps:** Proofly works only in the apps you add, and stays quiet in all others. Set each app to **At Any Time**;
+  with **Ask First**, Proofly stays quiet there too. You can add apps later with ⓘ next to Proofly.
+- **Override system protections:** Proofly works in every app. macOS warns that it can then control your Mac and read all your data.
+  Proofly uses this only to read and replace the text you are typing.
+
+If you allowed Proofly before updating to 27.3, you do not need to do anything. These steps follow Apple's documentation and reports from
+other apps, and have not been tried with Proofly on 27.3 yet. The **Accessibility** list in 27.3 is only for apps such as screen readers.
 
 There is no ready-made download yet, because that needs an Apple Developer certificate.
 
@@ -103,6 +121,7 @@ To avoid this, build with your own certificate: `SIGN_IDENTITY="Apple Developmen
 | `Sources/Proofly/Engine.swift` | Starts the bundled llama-server and sends requests |
 | `Sources/Proofly/Setup.swift`, `Sources/ProoflyCore/ModelDownload.swift` | First-launch window and model download |
 | `Sources/ProoflyCore/Replacement.swift`, `ClipboardLoan.swift` | Replace directly or by pasting, and keep the clipboard safe |
+| `Sources/ProoflyCore/Permission.swift`, `Sources/Proofly/Permission.swift` | Setting names and steps for each macOS version, and which apps the user allowed |
 | `Sources/Proofly/FocusedField.swift`, `FieldMonitor.swift` | Read and replace text through the Accessibility API |
 | `Sources/Proofly/Popup.swift`, `AppController.swift` | Popup, menu and app state |
 

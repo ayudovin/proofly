@@ -8,22 +8,24 @@ final class SetupState: ObservableObject {
     enum Model: Equatable { case missing, downloading(Int64), verifying, ready, failed(String) }
 
     @Published var model: Model
-    @Published var trusted: Bool
+    @Published var access: TextAccess
     @Published var askedForAccess = false
     var modelReady: () -> Void = {}
 
     private var download: Task<Void, Never>?
     private var timer: Timer?
     let file = ModelFile.standard
+    let page: PermissionPage
 
-    init(model: Model? = nil, trusted: Bool? = nil) {
+    init(model: Model? = nil, access: TextAccess? = nil, page: PermissionPage = .current) {
         self.model = model ?? (Engine.hasModel ? .ready : .missing)
-        self.trusted = trusted ?? AXIsProcessTrusted()
+        self.access = access ?? .current
+        self.page = page
     }
 
-    var isComplete: Bool { model == .ready && trusted }
+    var isComplete: Bool { model == .ready && access != .denied }
 
-    /// macOS sends no notification when the user flips the switch, so check while the window is open.
+    /// macOS sends no notification when the user allows access, so check while the window is open.
     func watch() {
         refresh()
         timer?.invalidate()
@@ -33,8 +35,8 @@ final class SetupState: ObservableObject {
     func unwatch() { timer?.invalidate(); timer = nil }
 
     func refresh() {
-        let now = AXIsProcessTrusted()
-        if now != trusted { trusted = now }
+        let now = TextAccess.current
+        if now != access { access = now }
     }
 
     func startDownload() {
@@ -66,9 +68,9 @@ final class SetupState: ObservableObject {
     }
 
     func allowAccess() {
-        // Adds Proofly to the list, then opens the right page.
+        // Adds Proofly to the list, then opens the list or, where its address is unknown, the page above it.
         AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
-        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
+        NSWorkspace.shared.open(page.url)
         askedForAccess = true
     }
 }
@@ -84,12 +86,12 @@ struct SetupView: View {
                 Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 60, height: 60).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(state.isComplete ? "Proofly is ready" : "Set up Proofly").font(.title2.bold())
-                    Text(state.isComplete ? "Type in English in any app and pause for a second." : "Two steps, and your text never leaves this Mac.")
+                    Text(subtitle)
                         .foregroundStyle(.secondary)
                 }
             }
             step(1, "Download the language model", done: state.model == .ready) { modelDetails }
-            step(2, "Allow access to text in other apps", done: state.trusted) { accessDetails }
+            step(2, "Allow access to text in other apps", done: state.access != .denied) { accessDetails }
             HStack {
                 Spacer()
                 Button("Try It Out", action: tryIt).disabled(state.model != .ready)
@@ -98,6 +100,11 @@ struct SetupView: View {
         }
         .padding(24)
         .frame(width: 480)
+    }
+
+    private var subtitle: String {
+        guard state.isComplete else { return "Two steps, and your text never leaves this Mac." }
+        return "Type in English in \(state.access == .chosenApps ? "an app you chose" : "any app") and pause for a second."
     }
 
     @ViewBuilder private var modelDetails: some View {
@@ -125,13 +132,31 @@ struct SetupView: View {
     }
 
     @ViewBuilder private var accessDetails: some View {
-        if state.trusted {
+        switch state.access {
+        case .allApps:
             note("Allowed.")
-        } else {
-            note("Proofly reads the paragraph you are typing and replaces it when you accept a suggestion. Turn on Proofly in System Settings.")
+        case .chosenApps:
+            note("Allowed in the apps you chose. Proofly stays quiet everywhere else.")
+            note("To add an app, click ⓘ next to Proofly in Privacy & Security → \(state.page.name). Set the app to At Any Time.")
+            Button("Open System Settings") { NSWorkspace.shared.open(state.page.url) }
+        case .denied:
+            let steps = state.page.steps
+            if steps.count == 1 {
+                note("Proofly reads the paragraph you are typing and replaces it when you accept a suggestion. \(steps[0])")
+            } else {
+                note("Proofly reads the paragraph you are typing and replaces it when you accept a suggestion. In System Settings:")
+                ForEach(steps.indices, id: \.self) { index in
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        note("\(index + 1).").monospacedDigit()
+                        note(steps[index]).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+            if let alternative = state.page.alternative { note(alternative).font(.caption).fixedSize(horizontal: false, vertical: true) }
             Button("Open System Settings") { state.allowAccess() }
             if state.askedForAccess {
-                note("Already on, but this step isn't done? Remove Proofly from the list with “−”, then click the button again.").font(.caption)
+                note(steps.count == 1 ? "Already on, but this step isn't done? Remove Proofly from the list with “−”, then click the button again."
+                    : "Already in the list, but this step isn't done? Remove Proofly with “−”, then add it again.").font(.caption)
             }
         }
     }
@@ -152,18 +177,22 @@ struct SetupView: View {
     private func size(_ bytes: Int64) -> String { bytes.formatted(.byteCount(style: .file)) }
 }
 
-/// `Proofly --setup-snapshots <folder>`: saves pictures of the setup window in each state.
+/// `Proofly --setup-snapshots <folder>`: saves pictures of the setup window in each state and for each macOS version.
 @MainActor
 enum SetupSnapshots {
     static func run(to folder: String) {
         let half = ModelFile.standard.size / 2
         let states: [(String, SetupState)] = [
-            ("1-start", SetupState(model: .missing, trusted: false)),
-            ("2-downloading", SetupState(model: .downloading(half), trusted: false)),
-            ("3-failed", SetupState(model: .failed(DownloadError.incomplete.localizedDescription), trusted: true)),
-            ("4-ready", SetupState(model: .ready, trusted: true)),
+            ("1-start", SetupState(model: .missing, access: .denied, page: .deviceControl)),
+            ("2-downloading", SetupState(model: .downloading(half), access: .denied, page: .deviceControl)),
+            ("3-failed", SetupState(model: .failed(DownloadError.incomplete.localizedDescription), access: .allApps)),
+            ("4-ready", SetupState(model: .ready, access: .allApps)),
+            ("5-macos-26", SetupState(model: .missing, access: .denied, page: .accessibility)),
+            ("6-macos-27.3", SetupState(model: .ready, access: .denied, page: .protectionOverride)),
+            ("7-macos-27.3-asked", SetupState(model: .ready, access: .denied, page: .protectionOverride)),
+            ("8-macos-27.3-chosen-apps", SetupState(model: .ready, access: .chosenApps, page: .protectionOverride)),
         ]
-        states[1].1.askedForAccess = true
+        for index in [1, 6] { states[index].1.askedForAccess = true }
         for (name, state) in states {
             let view = NSHostingView(rootView: SetupView(state: state).background(Color(nsColor: .windowBackgroundColor)))
             view.frame.size = view.fittingSize
