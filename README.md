@@ -105,8 +105,8 @@ the menu bar and uncheck **Check in *app name***. The same item turns it back on
 
 - The model server listens on `127.0.0.1` only and requires a random key generated at each launch.
 - Proofly downloads the model from Hugging Face when you click Download. If you allow update checks, it asks GitHub about once a day
-  whether there is a new version, and downloads an update when you agree. GitHub can see your IP address and Proofly's version.
-  Your text is never sent.
+  whether there is a new version, and downloads an update when you agree. GitHub can see your IP address, your preferred language
+  and the version of Proofly. Your text is never sent.
 - Your text is not logged or written to disk. Recent suggestions are kept in memory until you quit.
 - Fields that macOS marks as secure, such as passwords, are skipped. Known terminals, code editors and password managers are off by default;
   [turn Proofly off](#use) yourself in any other app with private text.
