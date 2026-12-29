@@ -7,11 +7,17 @@ permissions:
   contents: read
 jobs:
   build:
-    runs-on: macos-26
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
       - run: swift run CoreChecks
       - run: swift run Proofly --permission-check
       - run: ./scripts/check-build-number-test.sh
+      - run: ./scripts/settings-copy-test.sh
       - run: ./build.sh
+      - run: ./scripts/release-signing-test.sh

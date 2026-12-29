@@ -51,15 +51,23 @@ macOS does not tell Proofly which apps you chose. If the setup window says "Chec
 The separate **Accessibility** list in 27.3 is only for apps such as screen readers.
 If you allowed Proofly before updating to 27.3, you should not need to do anything: Proofly 0.3 kept its access in an update from 27.0.1 to 27.3.1.
 
-There is no ready-made download yet, because that needs an Apple Developer certificate.
+There is no ready-made download yet.
 
 ### Updating from 0.2 or earlier
 
 Version 0.3 has a new bundle ID, `io.github.ayudovin.proofly`, so macOS treats it as a new app. If you built Proofly yourself before:
 
-1. In the old version, turn off **Launch at Login** if it is on, then quit Proofly and replace it with the new build.
-2. Open the new version and allow access again. You can remove the old Proofly from the permission list with "−".
-3. Turn on **Launch at Login** again if you want it.
+1. In the old version, turn off **Launch at Login** if it is on, then quit Proofly.
+2. Remove the old Proofly from the permission list with "−". Do this before you open the new one, because both have the same name and icon.
+3. In the `Proofly` folder you built it in, get and open the new version. This replaces the old `build/Proofly.app`; if you keep Proofly
+   somewhere else, such as Applications, replace it there and open that one.
+
+   ```sh
+   git pull
+   ./build.sh
+   open build/Proofly.app
+   ```
+4. Allow access again when Proofly asks, and turn on **Launch at Login** again if you want it.
 
 Your settings are copied on the first launch, and the model is not downloaded again.
 
@@ -141,15 +149,19 @@ To avoid this, build with your own certificate: `SIGN_IDENTITY="Apple Developmen
 
 ```sh
 swift run CoreChecks                                              # logic, clipboard and download checks, no model needed
+./scripts/check-build-number-test.sh                              # version and build number rules
+./scripts/settings-copy-test.sh                                   # a small copy of the app takes over the old settings, made-up IDs
+./scripts/release-signing-test.sh                                 # keys, backup and signing, with throwaway keys
 build/Proofly.app/Contents/MacOS/Proofly --check "I has a apple"   # try the model on some text
 build/Proofly.app/Contents/MacOS/Proofly --e2e                     # type, suggest and replace in Proofly's own window
 swift run Proofly --permission-check                              # where Proofly reads text and what setup says, with made-up answers from macOS
 build/Proofly.app/Contents/MacOS/Proofly --paste-check             # replace in a window that pastes late or never; uses a private clipboard
 ```
 
-**Version:** `version.env` holds the version and the build number, and nothing else sets them. Raise `BUILD` for every release.
-`./build.sh --release` stops if it is not higher than in every release so far, that is, in every `v*` tag on `origin`. Run it before you add the new tag.
-`./scripts/check-build-number-test.sh` tests this check.
+**Version:** `version.env` holds the version and the build number, and nothing else sets them. Raise both for every release.
+
+**Releases:** `./build.sh --release` signs with the release certificate and stops without it. See [Releasing](docs/releasing.md).
+You do not need any certificate for an ordinary `./build.sh`.
 
 **Adding a language:** add it to `Language.enabled` in `Language.swift` and give it a few worked examples in
 `Prompts.examples`. Check the results on sentences that are not in the examples.
