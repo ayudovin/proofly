@@ -1,11 +1,13 @@
 import Foundation
+import LightweightCodeRequirements
 import ProoflyCore
 
 enum EngineError: LocalizedError {
-    case noServer, noModel(String), didNotStart, badResponse
+    case noServer, changed, noModel(String), didNotStart, badResponse
     var errorDescription: String? {
         switch self {
         case .noServer: return "The language engine is missing. Download or build Proofly again."
+        case .changed: return "Proofly was changed or is damaged. Quit and open it again. If that does not help, install it again."
         case .noModel(let path): return "Model file not found: \(path)"
         case .didNotStart: return "The model did not start"
         case .badResponse: return "The model returned an invalid response"
@@ -27,6 +29,9 @@ actor Engine {
     }
 
     static var hasModel: Bool { FileManager.default.fileExists(atPath: modelPath) }
+
+    /// Read once, at launch, see main.swift.
+    static let signature = Result { try AppSignature.ofRunningApp() }
 
     private var process: Process?
     private var starting: Task<Void, Error>?
@@ -92,26 +97,23 @@ actor Engine {
     }
 
     private func launch() async throws {
-        // The app carries its own copy. Homebrew's is for running without the app bundle, as in `swift run`.
-        let candidates = [Bundle.main.bundlePath + "/Contents/Helpers/llama-server", "/opt/homebrew/bin/llama-server"]
-        guard let server = candidates.first(where: FileManager.default.isExecutableFile) else { throw EngineError.noServer }
+        let app = Bundle.main.bundleURL, helper = "Contents/Helpers/llama-server"
+        var server = app.appending(path: helper), isInApp = true
+        #if DEBUG
+        // `swift run` has no app around it and uses Homebrew's copy. Release builds, as from build.sh, do not have this.
+        if app.path == Bundle.main.executableURL?.deletingLastPathComponent().path {
+            (server, isInApp) = (URL(fileURLWithPath: "/opt/homebrew/bin/llama-server"), false)
+        }
+        #endif
+        guard FileManager.default.isExecutableFile(atPath: server.path) else { throw EngineError.noServer }
         let model = Self.modelPath
         guard FileManager.default.fileExists(atPath: model) else { throw EngineError.noModel(model) }
 
         let port = Self.freePort()
         base = URL(string: "http://127.0.0.1:\(port)")!
-        // The shell stops the server if the app crashes, so no orphan keeps the memory.
-        let script = """
-        parent=$1; shift
-        "$@" & child=$!
-        trap 'kill $child; exit 0' TERM INT
-        while kill -0 $parent 2>/dev/null && kill -0 $child 2>/dev/null; do sleep 1; done
-        kill $child 2>/dev/null
-        """
         let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/bin/sh")
-        process.arguments = ["-c", script, "proofly", "\(ProcessInfo.processInfo.processIdentifier)",
-                             server, "-m", model, "--host", "127.0.0.1", "--port", "\(port)",
+        process.executableURL = server
+        process.arguments = ["-m", model, "--host", "127.0.0.1", "--port", "\(port)",
                              "-c", "8192", "-np", "2", "-ngl", "99", "--no-ui", "--offline",
                              "--reasoning", "off", "--sleep-idle-seconds", "300",
                              // Old prompts would otherwise take up to 8 GB. Each slot still reuses its own last prompt.
@@ -119,8 +121,14 @@ actor Engine {
         process.environment = ["LLAMA_API_KEY": key, "HOME": NSHomeDirectory(), "PATH": "/usr/bin:/bin"]
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
+        // Last, so that the server starts right after the check. macOS then starts only the program that was checked.
+        // Nothing here waits, so `stop()` cannot come in between.
+        if isInApp {
+            do { process.launchRequirement = try Self.signature.get().check(app, starting: helper) } catch { throw EngineError.changed }
+        }
         try process.run()
         self.process = process
+        do { try Self.stopWithApp(process) } catch { stop(); throw error }
 
         for _ in 0..<240 {
             guard process.isRunning else { break }
@@ -130,6 +138,18 @@ actor Engine {
         }
         stop()
         throw EngineError.didNotStart
+    }
+
+    /// A shell stops the server if the app crashes, so no orphan keeps the memory.
+    private static func stopWithApp(_ server: Process) throws {
+        let shell = Process()
+        shell.executableURL = URL(fileURLWithPath: "/bin/sh")
+        shell.arguments = ["-c", "while kill -0 $2; do kill -0 $1 || { kill $2; exit; }; sleep 1; done", "proofly",
+                           "\(ProcessInfo.processInfo.processIdentifier)", "\(server.processIdentifier)"]
+        shell.environment = ["PATH": "/usr/bin:/bin"]
+        shell.standardOutput = FileHandle.nullDevice
+        shell.standardError = FileHandle.nullDevice
+        try shell.run()
     }
 
     private static func freePort() -> UInt16 {
