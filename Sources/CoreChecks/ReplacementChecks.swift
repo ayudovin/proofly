@@ -13,6 +13,8 @@ private final class FakeApp: ReplaceableField {
     /// The moment our ⌘V is sent, to change something right before it.
     var beforePaste: () -> Void = {}
     var afterDirect: () -> Void = {}
+    /// The moment the caret is moved behind the paragraph, before the clipboard is saved.
+    var whileSaving: () -> Void = {}
     private var clock = 0.0, pasteAt: Double?, selectedTextReads = 0
 
     init(_ text: String, _ board: NSPasteboard) { self.text = text; self.board = board }
@@ -33,10 +35,14 @@ private final class FakeApp: ReplaceableField {
     func selectedText() -> String? {
         guard answers else { return nil }
         selectedTextReads += 1
-        if selectedTextReads == 2 { beforePaste() }
+        if selectedTextReads == 3 { beforePaste() }
         return (text as NSString).substring(with: selection)
     }
-    func select(_ range: NSRange) -> Bool { selection = range; return true }
+    func select(_ range: NSRange) -> Bool {
+        selection = range
+        if range.length == 0 { whileSaving(); whileSaving = {} }
+        return true
+    }
     func replaceSelection(with new: String) -> DirectResult {
         if directWorks { insert(new + typing) }
         afterDirect()
@@ -47,6 +53,10 @@ private final class FakeApp: ReplaceableField {
         if freezeOnPaste { answers = false }
         return sendsKeys
     }
+}
+
+private extension ClipboardLoan {
+    func lend(_ text: String) -> Int? { save().flatMap { lend(text, keeping: $0) } }
 }
 
 /// Records how the block writes to pasteboards: the options of every new contents, or nil for `clearContents`, which has none.
@@ -294,6 +304,41 @@ func checkReplacement() {
     lent.wait()
     check("slow clipboard data does not block the menu", asked && waited < 0.2 && slowLoan.isActive)
     slowLoan.giveBack()
+
+    // Another app offers data and never delivers it.
+    final class Stuck: NSObject, NSPasteboardItemDataProvider {
+        let release = DispatchSemaphore(value: 0)
+        var asked: () -> Void = {}
+        func pasteboard(_ pasteboard: NSPasteboard?, item: NSPasteboardItem, provideDataForType type: NSPasteboard.PasteboardType) {
+            asked()
+            _ = release.wait(timeout: .now() + 6)
+        }
+    }
+    for typed in ["", "!"] {
+        (app, clipboard, job) = setUp()
+        let stuck = Stuck(), stuckItem = NSPasteboardItem()
+        var selected = true
+        stuck.asked = { [app] in
+            selected = app.selection.length > 0
+            if !typed.isEmpty { app.insert(typed) }
+        }
+        stuckItem.setDataProvider(stuck, forTypes: [.string])
+        board.clearContents()
+        board.writeObjects([stuckItem])
+        count = board.changeCount
+        let started = Date(), state = job.start(), took = Date().timeIntervalSince(started)
+        check("data that never comes\(typed.isEmpty ? "" : ", user types"): fails within three seconds", state == .failed && took < 3)
+        check("and changes neither the clipboard nor the paragraph", board.changeCount == count && !selected && app.text == "First.\n\(old)\(typed)\nLast.")
+        clipboard.copy(new)
+        check("and the suggestion can be copied meanwhile", Date().timeIntervalSince(started) < 3.5 && hasNew)
+        stuck.release.signal()
+    }
+    (app, clipboard, job) = setUp()
+    app.pasteDelay = 0
+    app.whileSaving = { [unowned app] in app.insert("!") }
+    count = board.changeCount
+    check("does not paste if the user types while the clipboard is saved",
+          job.start() == .failed && app.pasted == nil && board.changeCount == count && app.text == "First.\n\(old)!\nLast.")
 
     // Contents that cannot be saved.
     final class Broken: NSObject, NSPasteboardItemDataProvider {

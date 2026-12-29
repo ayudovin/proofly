@@ -86,7 +86,8 @@ Both versions show what would change: removed words are crossed out, new ones ar
 <img src="docs/popup-long.png" width="620" alt="Proofly popup with a long suggestion: the better version scrolls and all buttons stay visible">
 
 If Proofly cannot confirm a replacement, a notice offers **Copy Suggestion** or **Restore Previous Clipboard**. Drag the notice if it is in
-the way. It stays until you use or close it, and new suggestions wait until then.
+the way. The first one stays until you use or close it. The second one also goes away by itself once your previous clipboard is back or you
+copy something else. New suggestions wait while a notice is open.
 
 The menu bar icon lets you turn Proofly off, for one app or everywhere, and start it at login.
 "Try It Out…" opens a window that works without the permission.
@@ -128,8 +129,11 @@ the menu bar and uncheck **Check in *app name***. The same item turns it back on
   restore, or copy something else, Proofly moves the cursor behind the paragraph.
 - If you restore, or copy something else, while the app is still going to paste, the app will paste that instead. The same can happen if you
   edit the paragraph into the suggestion while waiting and a clipboard manager has already read the clipboard.
-- Quitting asks before forgetting your previous clipboard. A crash or force quit loses it.
-- If the clipboard holds something Proofly cannot save completely, it does not paste. It offers **Copy Suggestion** instead, which
+- Some apps apply a direct replacement late and then ignore the paste. The text is right, but Proofly cannot rule out that the app will still
+  paste, so you have to restore your previous clipboard yourself.
+- Quitting asks before forgetting your previous clipboard. A crash or force quit loses it, because Proofly never writes it to disk. If no app
+  has read the suggestion by then, that is lost too and the clipboard is empty.
+- If the clipboard holds something Proofly cannot save completely within two seconds, it does not paste. It offers **Copy Suggestion** instead, which
   replaces your clipboard.
 - Replacing text in rich text editors may drop formatting inside the paragraph.
 
