@@ -224,10 +224,10 @@ if part place; then
         [ "$answer" = "" ] || fail "the warning stays open: $answer"
         offers "Check Text" || fail "Proofly does not go on after the warning: $answer"
         quit
-        ok "warns in ${place/#$dir/a disk image:}"
+        close_disks || fail "the disk image cannot be closed"
+        ok "warns in $place, and goes on if the user wants"
     done
     app=$installed_app
-    close_disks || fail "the disk image cannot be closed"
 fi
 
 # --- Consent
