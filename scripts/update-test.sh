@@ -14,6 +14,9 @@ model=${1-}
 PARTS=${PARTS:-place consent focus refuse paused model}
 # Not in a folder for temporary files, where Proofly warns at each launch.
 dir=$(mktemp -d ~/Library/Caches/proofly-update-test.XXXXXX)
+temporary=$(mktemp -d)
+trap 'rm -rf "$dir" "$temporary"' EXIT  # until there is more to clean up
+trap 'exit 1' INT TERM HUP
 dir=$(cd "$dir" && pwd -P)
 work=${WORK:-$dir/work}
 fail() { echo "FAIL $1"; [ ! -f "$dir/app.log" ] || tail -15 "$dir/app.log"; exit 1; }
@@ -83,7 +86,6 @@ oldest=$(defaults read "$work/B/Proofly.app/Contents/Info" LSMinimumSystemVersio
 # --- Running a copy
 
 app=$dir/Applications/Proofly.app
-temporary=$(mktemp -d)
 temporary=$(cd "$temporary" && pwd -P)
 mine() { pgrep -f "^($dir|$temporary)/.*Proofly.app/$1" || true; }
 others() { ps -axo pid=,comm= | grep '/Contents/MacOS/Proofly$' | grep -vF -e "$dir" -e "$temporary" || true; }
