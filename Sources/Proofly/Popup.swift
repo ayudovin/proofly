@@ -7,7 +7,16 @@ struct Suggestion {
     var fix: String?
     var improved: String?
     var loadingImproved = false
-    var message: String?
+    var notice: Notice?
+}
+
+/// Shown instead of suggestions when a replacement needs the user's decision.
+struct Notice {
+    var message: String
+    var button: String
+    /// Stay on screen when the user types or switches apps.
+    var stays = false
+    var action: () -> Void
 }
 
 struct SuggestionView: View {
@@ -17,8 +26,9 @@ struct SuggestionView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if let message = suggestion.message {
-                Label(message, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary)
+            if let notice = suggestion.notice {
+                Label(notice.message, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Button(notice.button, action: notice.action).controlSize(.small)
             }
             if let fix = suggestion.fix {
                 section("Fix mistakes", keys: "⌃⌥F", kind: .fix, text: diff(suggestion.original, fix))
