@@ -59,6 +59,8 @@ The menu bar icon lets you turn Proofly off, for one app or everywhere, and star
 ## Limitations
 
 - Suggestions can be wrong or miss mistakes. Read them before accepting.
+- Proofly hides an answer that does not look like an edit of your text: one in another language, or a better version that shares too few
+  words with the original. A bold but valid rewrite can be hidden too, and a wrong answer that keeps most of your words is still shown.
 - Tried by hand in TextEdit and Telegram. Other apps may not share their text; Google Docs usually does not.
 - Only the paragraph around the cursor is checked, up to 1,200 characters.
 - macOS does not tell Proofly whether an app has handled a paste. If the suggestion does not appear within about two seconds, it stays

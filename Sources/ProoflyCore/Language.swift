@@ -29,4 +29,20 @@ public struct Language: Equatable, Sendable {
             return (guesses[NLLanguage(language.code)] ?? 0) >= bar
         }
     }
+
+    /// Whether `result` is clearly in another language than `original`. False when the recognizer is unsure.
+    static func changed(from original: String, to result: String) -> Bool {
+        guard let new = bestGuess(result), new.confidence >= 0.8 else { return false }
+        // Typos can hide the language of a short original. It is then taken to be one that Proofly checks.
+        let expected = detect(original).map { [$0] } ?? enabled
+        if expected.contains(where: { $0.code == new.language.rawValue }) { return false }
+        // A foreign name can mislead the recognizer, but then it misreads both texts the same way.
+        return bestGuess(original)?.language != new.language
+    }
+
+    private static func bestGuess(_ text: String) -> (language: NLLanguage, confidence: Double)? {
+        let recognizer = NLLanguageRecognizer()
+        recognizer.processString(text)
+        return recognizer.languageHypotheses(withMaximum: 1).first.map { ($0.key, $0.value) }
+    }
 }

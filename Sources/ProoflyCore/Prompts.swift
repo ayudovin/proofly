@@ -57,8 +57,26 @@ public enum Prompts {
         let ratio = Double(s.count) / Double(original.count)
         let limits = kind == .fix ? 0.6...1.6 : 0.3...2.0
         guard limits.contains(ratio) else { return nil }
-        if kind == .fix, similarity(original, s) < 0.45 { return nil }
-        return s
+        switch kind {
+        case .fix: guard similarity(original, s) >= 0.45 else { return nil }
+        case .improve: guard keepsWording(of: original, in: s) else { return nil }
+        }
+        return Language.changed(from: original, to: s) ? nil : s
+    }
+
+    /// Whether a better version is still made of the original's words. A poem, a reply or a translation is not.
+    static func keepsWording(of original: String, in rewrite: String) -> Bool {
+        if sharedWords(original, rewrite) >= 0.55 { return true }
+        // In a few words, one corrected typo is a large share, so similar spelling is enough.
+        return original.split(whereSeparator: \.isWhitespace).count <= 5 && similarity(original, rewrite) >= 0.5
+    }
+
+    /// Share of the different words in `rewrite` that also occur in `original`, 0...1.
+    static func sharedWords(_ original: String, _ rewrite: String) -> Double {
+        func words(_ s: String) -> Set<Substring> { Set(s.lowercased().split { !$0.isLetter && !$0.isNumber }) }
+        let old = words(original), new = words(rewrite)
+        guard !new.isEmpty else { return old.isEmpty ? 1 : 0 }
+        return Double(new.intersection(old).count) / Double(new.count)
     }
 
     /// Share of characters kept in order, 0...1. Low values mean a reply, not a correction.

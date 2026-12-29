@@ -86,6 +86,7 @@ check("strips tags", Prompts.accept("<text>\nI went home.\n</text>", for: "I goe
 check("rejects an answer instead of a fix", Prompts.accept("Paris, of course!!!", for: "what is capital of France", kind: .fix) == nil)
 check("rejects runaway output", Prompts.accept(String(repeating: "a ", count: 99), for: "short text here", kind: .improve) == nil)
 
+checkAnswers()
 checkReplacement()
 
 // Downloads, against a local server.
