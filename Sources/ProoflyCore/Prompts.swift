@@ -57,8 +57,30 @@ public enum Prompts {
         let ratio = Double(s.count) / Double(original.count)
         let limits = kind == .fix ? 0.6...1.6 : 0.3...2.0
         guard limits.contains(ratio) else { return nil }
-        if kind == .fix, similarity(original, s) < 0.45 { return nil }
-        return s
+        switch kind {
+        case .fix: guard similarity(original, s) >= 0.45 else { return nil }
+        case .improve: guard keepsWording(of: original, in: s) else { return nil }
+        }
+        return Language.changed(from: original, to: s) ? nil : s
+    }
+
+    /// Whether a better version is still made of the original's words. A poem, a reply or a translation is not.
+    static func keepsWording(of original: String, in rewrite: String) -> Bool {
+        if keptWords(original, rewrite) >= 0.55 { return true }
+        // In a few words, one corrected word is a large share, so similar spelling of the whole text is enough.
+        return original.split(whereSeparator: \.isWhitespace).count <= 5 && similarity(original, rewrite) >= 0.5
+    }
+
+    /// Share of the different words in `rewrite` that come from `original`, 0...1.
+    /// A corrected typo and a written-out abbreviation come from the original too.
+    static func keptWords(_ original: String, _ rewrite: String) -> Double {
+        let old = Wording.words(original), new = Wording.words(rewrite)
+        guard !new.isEmpty else { return old.isEmpty ? 1 : 0 }
+        let known = old.union(old.flatMap { Wording.abbreviations[$0]?.split(separator: " ").map(String.init) ?? [] })
+        // A word that is still in the rewrite was not a typo.
+        let replaced = old.subtracting(new)
+        let kept = new.filter { word in known.contains(word) || replaced.contains { Wording.isTypo($0, of: word) } }
+        return Double(kept.count) / Double(new.count)
     }
 
     /// Share of characters kept in order, 0...1. Low values mean a reply, not a correction.
