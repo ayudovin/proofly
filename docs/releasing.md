@@ -7,72 +7,107 @@ That is expected: do not add it to the trusted certificates.
 ## Create the keys, once
 
 ```sh
-./scripts/release-keys.sh create ~/proofly-release-keys
+./scripts/release-keys.sh create-certificate ~/proofly-certificate
+./scripts/release-keys.sh create-update-key ~/proofly-update-key
 ```
 
-This makes the signing certificate, valid for 20 years, and the key that signs updates (Sparkle). It asks for a new password and writes:
+The first makes the signing certificate, the second the key that signs updates (Sparkle). Each asks for a new password; use a
+different one for each. Each new folder gets:
 
-- `proofly-release-keys.backup`: both private keys, encrypted with that password (AES-256, PBKDF2 with 600,000 rounds).
-- `public.txt`: the certificate's fingerprint and the public update key. These are not secret.
+- a backup, `proofly-certificate.backup` or `proofly-update-key.backup`: the private key, encrypted with that password (AES-256,
+  PBKDF2 with 600,000 rounds). It is encrypted but not authenticated: nothing in the file proves that nobody changed it.
+- `public.txt`: the certificate's fingerprint or the public update key. These are not secret.
 
-Copy the backup to at least two other places, and keep the password somewhere else, in a password manager.
-**There is no other copy.** Losing the certificate costs every user one new permission grant. Losing the update key means that
-installed copies can no longer update themselves. Anyone with both the backup and the password can publish an app that takes
-over the permission.
+Then:
 
-Then check that the backup works by restoring it.
+1. Copy each backup to at least two other places, and keep one copy offline. Keep the passwords somewhere else, in a password
+   manager. **There is no other copy.**
+2. Put the fingerprint into `release-certificate.env` as `CERTIFICATE_SHA1=…` and commit it. A release is signed only with this certificate.
+3. Test both backups by restoring them, as below, and compare the output with `public.txt`.
+
+The certificate lasts about 20 years. Signed apps keep working after that, but new releases need a new certificate, which costs
+every user one new permission grant.
 
 ## Restore the keys
 
 ```sh
-./scripts/release-keys.sh restore ~/proofly-release-keys/proofly-release-keys.backup ~/proofly-release.keychain-db
+./scripts/release-keys.sh restore ~/proofly-certificate/proofly-certificate.backup ~/proofly-release.keychain-db
 ```
 
-This puts the certificate into a keychain file of its own, with the password of the backup. Compare what it prints with `public.txt`.
-Delete the file when you no longer need it.
+This puts the certificate into a keychain file of its own. Compare the fingerprint it prints with `release-certificate.env`.
+The keychain has a random password that is never shown. It locks after 30 minutes without use or when the Mac sleeps, and then nothing
+can open it: delete the file and restore it again. The key in it cannot be exported.
+**While it is unlocked, the file is as sensitive as the backup with its password.** Delete it right after the release.
 
-`release-keys.sh update-key <backup>` writes the update key to a pipe, for Sparkle's `sign_update --ed-key-file -`. It refuses to show it in a terminal.
+`release-keys.sh update-key <update key backup>` writes the update key to a pipe, for Sparkle's `sign_update --ed-key-file -`. It
+refuses to show it in a terminal.
 
-If the script is ever lost, this opens the backup:
-`openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -md sha256 -in proofly-release-keys.backup`. It shows the private keys.
+Neither needs the backup of the other key. If the script is ever lost, this opens a backup and shows the private key:
+`openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -md sha256 -in <backup>`
 
 ## Build a release
 
-Raise `VERSION` and `BUILD` in `version.env`. Then, before adding the new tag:
+Raise `VERSION` and `BUILD` in `version.env` and commit. Then, before adding the new tag:
 
 ```sh
 RELEASE_KEYCHAIN=~/proofly-release.keychain-db ./build.sh --release
 ```
 
-The public update key is committed in `update.env`, and a release uses no other. Copy it there from `public.txt`, once.
-Never put the private one there: it would be readable in every copy of the app.
+The public update key is committed in `update.env`, and a release uses no other. Copy it there from the `public.txt` of that key,
+once. Never put the private one there: it would be readable in every copy of the app.
 
-The build stops if:
+The result is `build/release/Proofly.app`. An ordinary `./build.sh` still writes `build/Proofly.app`, and neither touches the other.
+
+A release is built in a new temporary folder that gets only the files of the last commit. The llama.cpp archive is checked and
+unpacked again each time. The build stops, and removes any earlier `build/release`, if:
 
 - `VERSION` or `BUILD` is not higher than in every release so far, that is, in every `v*` tag on `origin`;
 - `origin` cannot be reached, or does not answer within a minute;
+- there are changed or new files that are not committed;
 - `update.env` has no public update key, because a release without updates could never be repaired;
-- the certificate is missing. It never falls back to an ad-hoc signature, and ignores `SIGN_IDENTITY`.
+- `release-certificate.env` names no certificate, or the keychain does not have exactly that one. It never falls back to an ad-hoc
+  signature, and ignores `SIGN_IDENTITY`.
 
-The keychain locks itself after five minutes without use. If macOS asks for a password, it is the password of the backup.
-`security unlock-keychain ~/proofly-release.keychain-db` unlocks it beforehand.
+If macOS asks for the password of the keychain, it has locked. Cancel, and restore it again.
 
 All programs run with the hardened runtime. Only Proofly and `llama-server` may load libraries from other developers
 (`com.apple.security.cs.disable-library-validation`), because a self-signed certificate has no Apple team that would link them to
-their own libraries. macOS therefore does not check who signed the libraries they load.
+their own libraries: Proofly needs Sparkle, `llama-server` needs those of llama.cpp. Each loads only the libraries that were signed
+with it. Do not sign a library again without the program that loads it, or the program does not start.
+
+## If a key is stolen or lost
+
+A new key comes from the same commands, with a new folder. The other key can stay.
+
+**Update key stolen.** Whoever can also serve an update feed, for example through the GitHub account, can install any program on the
+Macs of users. Secure the GitHub account first. Then publish an update that is signed with the old key and contains a new public key.
+
+**Certificate stolen.** The thief can build an app that macOS takes for Proofly, but cannot send it out as an update. A self-signed
+certificate cannot be revoked, so macOS keeps accepting that app. Move to a new certificate with an update. Users then remove the old
+Proofly from the permission list and allow the new one. Macs that keep the old entry stay exposed.
+
+**Both stolen.** An update cannot repair this.
+
+1. Stop releases and take down the downloads.
+2. Warn users through a channel that does not depend on the update key.
+3. Users stop updating, remove Proofly from the permission list and delete it.
+4. Make new keys and publish a new build. Users download it by hand and allow it again.
+
+**Update key lost.** Installed copies cannot update any more. Users download the next version by hand.
+
+**Certificate lost.** An update with a new certificate works, but users must allow Proofly again.
 
 ## Make the update feed
 
 Put only the update file, a disk image or a zip with Proofly inside, into a new folder. Then sign it and write `appcast.xml` next to it:
 
 ```sh
-export RELEASE_CERTIFICATE=<fingerprint of the certificate from public.txt>
-./scripts/release-keys.sh update-key <backup> |
+./scripts/release-keys.sh update-key ~/proofly-update-key/proofly-update-key.backup |
     ./scripts/make-feed.sh <folder> https://github.com/ayudovin/proofly/releases/download/v<version>
 ```
 
-The script first opens the update file. It stops if the app inside has another bundle ID, certificate or public update key, is a test build,
-or looks for updates at another address than the one in `update.env`.
+The script first opens the update file. It stops if the app inside has another bundle ID, another certificate than
+`release-certificate.env`, another public update key or feed address than `update.env`, or is a test build.
 
 Installed copies refuse an update file that was changed after this, and a feed with any change before its signature block at the end.
 Text after that block is ignored. To change the feed, make it again. They also refuse a feed without Proofly's bundle ID, and never fall back to a weaker check, so a lost update key cannot
@@ -104,6 +139,6 @@ home folder, and use this folder for the calls that need it. They stop if macOS 
 The scripts never print the private keys or the password, pass them as arguments, or write them unencrypted to disk. What remains:
 
 - While a script runs, they are in the memory of its shell and of `openssl`, `swift` or `security`. Programs with administrator rights could read them there.
-- While restoring, the certificate's key is for a moment in a temporary file with weak encryption, because macOS imports nothing stronger.
-  Its password is random, used once and never saved.
+- While restoring, the certificate's key is for a moment in a temporary file with older encryption (3DES), because macOS does not
+  import AES there. Its password is random, used once and never saved.
 - While the keychain is unlocked, programs running as you can ask `codesign` to sign with the certificate.

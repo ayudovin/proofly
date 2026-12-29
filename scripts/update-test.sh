@@ -24,8 +24,8 @@ if [ ! -f "$work/id" ]; then
     mkdir -p "$work/repo/.build" "$work/www"
     id=proofly-update-test-$$
     port=$(/usr/bin/python3 -I -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
-    cp -R Package.swift Sources assets scripts build.sh update.env "$work/repo/"
-    for cache in .build/llama-*/; do [ ! -d "$cache" ] || cp -R "${cache%/}" "$work/repo/.build/"; done
+    cp -R Package.swift Sources assets scripts build.sh update.env release-certificate.env .gitignore "$work/repo/"
+    for archive in .build/llama-*.tar.gz; do [ ! -f "$archive" ] || cp "$archive" "$work/repo/.build/"; done
     git init -q --bare "$work/origin"
     git init -q "$work/repo"
     git -C "$work/repo" remote add origin "$work/origin"
@@ -51,23 +51,27 @@ if [ ! -f "$work/id" ]; then
 
     password=$(openssl rand -hex 16)
     keys=$work/repo/scripts/release-keys.sh
-    printf '%s\n' "$password" "$password" | "$keys" create "$work/keys" > /dev/null
-    printf '%s\n' "$password" | "$keys" restore "$work/keys/proofly-release-keys.backup" "$work/release.keychain-db" > /dev/null
-    export RELEASE_KEYCHAIN=$work/release.keychain-db RELEASE_CERTIFICATE
-    RELEASE_CERTIFICATE=$(sed -n 's/^Certificate SHA-1: *//p' "$work/keys/public.txt")
+    printf '%s\n' "$password" "$password" | "$keys" create-certificate "$work/keys" > /dev/null
+    printf '%s\n' "$password" "$password" | "$keys" create-update-key "$work/update" > /dev/null
+    printf '%s\n' "$password" | "$keys" restore "$work/keys/proofly-certificate.backup" "$work/release.keychain-db" > /dev/null
+    export RELEASE_KEYCHAIN=$work/release.keychain-db
+    certificate=$(sed -n 's/^Certificate SHA-1: *//p' "$work/keys/public.txt")
+    change "$work/repo/release-certificate.env" "s/^CERTIFICATE_SHA1=.*/CERTIFICATE_SHA1=$certificate/" "=$certificate"
     feed=http://127.0.0.1:$port/appcast.xml
-    change "$work/repo/update.env" "s|^UPDATE_PUBLIC_KEY=.*|UPDATE_PUBLIC_KEY=$(sed -n 's/^Public update key: *//p' "$work/keys/public.txt")|" "="
+    change "$work/repo/update.env" "s|^UPDATE_PUBLIC_KEY=.*|UPDATE_PUBLIC_KEY=$(sed -n 's/^Public update key: *//p' "$work/update/public.txt")|" "="
     for version in "0.91 91 A" "0.92 92 B"; do
         read -r number build name <<< "$version"
         printf 'VERSION=%s\nBUILD=%s\n' "$number" "$build" > "$work/repo/version.env"
+        git -C "$work/repo" add -A
+        git -C "$work/repo" -c user.name=test -c user.email=test@example.com -c commit.gpgsign=false commit -q -m "$number"
         "$work/repo/build.sh" --release --test-feed "$feed" > "$dir/build.log" 2>&1 || { cat "$dir/build.log"; fail "building $name"; }
         mkdir "$work/$name"
-        mv "$work/repo/build/Proofly.app" "$work/$name/"
+        mv "$work/repo/build/release/Proofly.app" "$work/$name/"
     done
     hdiutil create -quiet -volname "$id" -srcfolder "$work/B" -format UDZO "$work/www/Proofly.dmg"
     mkdir "$work/feed"
     ln "$work/www/Proofly.dmg" "$work/feed/"
-    make_feed() { printf '%s\n' "$password" | "$keys" update-key "$work/keys/proofly-release-keys.backup" 2>/dev/null | "$work/repo/scripts/make-feed.sh" "$@" "http://127.0.0.1:$port" > "$dir/build.log" 2>&1; }
+    make_feed() { printf '%s\n' "$password" | "$keys" update-key "$work/update/proofly-update-key.backup" 2>/dev/null | "$work/repo/scripts/make-feed.sh" "$@" "http://127.0.0.1:$port" > "$dir/build.log" 2>&1; }
     no_feed() {  # what is wrong, text of the message, arguments for make-feed.sh
         local what=$1 wanted=$2; shift 2
         if make_feed "$@"; then fail "a feed for $what"; fi
@@ -76,7 +80,9 @@ if [ ! -f "$work/id" ]; then
     }
     no_feed "a test build at the real address" "is a test build" "$work/feed"
     no_feed "a test build with another address" "is not a test build for" --test-feed https://example.com/appcast.xml "$work/feed"
-    RELEASE_CERTIFICATE=0123456789012345678901234567890123456789 no_feed "another certificate" "not signed as Proofly" --test-feed "$feed" "$work/feed"
+    sed -i '' "s/=.*/=0123456789012345678901234567890123456789/" "$work/repo/release-certificate.env"
+    no_feed "another certificate" "not signed as Proofly" --test-feed "$feed" "$work/feed"
+    sed -i '' "s/=.*/=$certificate/" "$work/repo/release-certificate.env"
     mkdir "$dir/bad" "$dir/bad/app" "$dir/bad/feed"
     bad() { rm -f "$dir/bad/feed/"*; ditto -ck --keepParent "$dir/bad/app/Proofly.app" "$dir/bad/feed/Proofly.zip"; }
     cp -R "$work/B/Proofly.app" "$dir/bad/app/"
@@ -89,10 +95,11 @@ if [ ! -f "$work/id" ]; then
     make_feed --test-feed "$feed" "$work/feed" || { cat "$dir/build.log"; fail "making the feed"; }
     ok "a feed is made only for an app with the right ID, certificate, update key and feed address"
     # The same feed for another app, correctly signed.
+    swift package --scratch-path "$work/tools" resolve > "$dir/build.log" 2>&1 || { cat "$dir/build.log"; fail "getting Sparkle's tools"; }
     sed "s/>$id</>$id-other</" "$work/feed/appcast.xml" | sed '/<!-- sparkle-signatures:/,$d' > "$work/feed/other.xml"
-    printf '%s\n' "$password" | "$keys" update-key "$work/keys/proofly-release-keys.backup" |
-        "$(ls -d "$work"/repo/.build/artifacts/*/Sparkle/bin)/sign_update" --ed-key-file - "$work/feed/other.xml" > /dev/null
-    rm -rf "$work/keys" "$work/release.keychain-db"  # nothing needs them any more
+    printf '%s\n' "$password" | "$keys" update-key "$work/update/proofly-update-key.backup" |
+        "$(ls -d "$work"/tools/artifacts/*/Sparkle/bin)/sign_update" --ed-key-file - "$work/feed/other.xml" > /dev/null
+    rm -rf "$work/tools" "$work/keys" "$work/update" "$work/release.keychain-db"  # nothing needs them any more
     echo "$id $port" > "$work/id"
     ok "built versions A and B, signed with throwaway keys"
 fi

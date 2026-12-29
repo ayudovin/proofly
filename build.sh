@@ -2,68 +2,107 @@
 # Builds build/Proofly.app with llama.cpp inside. Needs only the Xcode Command Line Tools.
 # The version and build number are in version.env.
 # Set SIGN_IDENTITY to a code signing identity to keep the macOS permission across rebuilds.
-# With --release, refuses a version that is not higher than the last release, and signs only with the release certificate
-# from the keychain file in RELEASE_KEYCHAIN. See docs/releasing.md.
+# With --release, builds build/release/Proofly.app from the last commit, in a new folder. Refuses a version that is not higher than
+# the last release, uncommitted changes, and any certificate but the one in release-certificate.env. See docs/releasing.md.
 # Updates are on only with --release, with the key and the feed address in update.env.
 # `--release --test-feed <address>` makes a test build that looks for updates at another address. It must not be published.
 set -e
 case "$RELEASE_KEYCHAIN" in ''|/*) ;; *) RELEASE_KEYCHAIN=$PWD/$RELEASE_KEYCHAIN ;; esac
 cd "$(dirname "$0")"
-[ "$(uname -m)" = arm64 ] || { echo "Proofly needs a Mac with Apple silicon." >&2; exit 1; }
-. ./scripts/version.sh
+ROOT=$PWD
+RELEASE=
+APP=$ROOT/build/Proofly.app
+TEST=
 TEST_FEED=
 if [ "$1 $2 $#" = "--release --test-feed 3" ]; then
+    TEST=1
     TEST_FEED=$3
     set -- --release
+fi
+case "$*" in
+    "") ;;
+    --release)
+        RELEASE=1
+        APP=$ROOT/build/release/Proofly.app
+        rm -rf "$ROOT/build/release" ;;  # a refused release must not leave an earlier one
+    *) echo "Usage: ./build.sh [--release [--test-feed <address>]]" >&2; exit 1 ;;
+esac
+if [ -n "$TEST" ]; then
     case "$TEST_FEED" in
         *[!A-Za-z0-9:/._-]*) echo "The test feed address may have only letters, digits and : / . _ -" >&2; exit 1 ;;
         https://?*|http://127.0.0.1:*) ;;
         *) echo "The test feed address must start with https://, or with http://127.0.0.1: for a server on this Mac." >&2; exit 1 ;;
     esac
 fi
-case "$*" in
-    "")
-        RELEASE=
-        SIGN="${SIGN_IDENTITY:--}" ;;
-    --release)
-        RELEASE=1
-        ./scripts/check-build-number.sh
-        [ -f "$RELEASE_KEYCHAIN" ] || { echo "A release build needs the release certificate. Set RELEASE_KEYCHAIN to its keychain file, see docs/releasing.md." >&2; exit 1; }
-        # The certificate is self-signed, so macOS lists it as not trusted. That is expected.
-        SIGN=$(security find-identity -p codesigning "$RELEASE_KEYCHAIN" | sed -n 's/^ *[0-9]*) \([0-9A-F]*\) "Proofly Release".*/\1/p' | sort -u)
-        case "$SIGN" in
-            ????????????????????????????????????????) ;;
-            *) echo "$RELEASE_KEYCHAIN must hold exactly one certificate named Proofly Release with its key." >&2; exit 1 ;;
-        esac
-        # A release that cannot update itself could never be repaired. The messages do not show the values: one could be a private key by mistake.
-        . ./scripts/update-settings.sh
-        # On macOS 15 and 26, codesign also needs the keychain in a search list. It gets a private one.
-        . ./scripts/private-keychain-home.sh
-        UNFINISHED=
-        # A release that fails halfway must not leave an app that looks finished.
-        trap '[ -z "$UNFINISHED" ] || rm -rf "$UNFINISHED"; remove_private_home || exit 1' EXIT
-        trap 'exit 1' INT TERM HUP
-        make_private_home "$RELEASE_KEYCHAIN"
-        HOME="$PRIVATE_HOME" security find-identity -p codesigning | grep -q "$SIGN" ||
-            { echo "macOS does not find the release certificate through the private keychain list." >&2; exit 1; } ;;
-    *) echo "Usage: ./build.sh [--release [--test-feed <address>]]" >&2; exit 1 ;;
-esac
+[ "$(uname -m)" = arm64 ] || { echo "Proofly needs a Mac with Apple silicon." >&2; exit 1; }
+. ./scripts/version.sh
+
+if [ -n "$RELEASE" ]; then
+    ./scripts/check-build-number.sh
+    COMMIT=$(git rev-parse HEAD)
+    changes=$(git status --porcelain --untracked-files=all)
+    [ -z "$changes" ] || { printf 'A release is built only from committed files. Commit or remove these first:\n%s\n' "$changes" >&2; exit 1; }
+
+    SIGN=$(git show "$COMMIT:release-certificate.env" | value_of CERTIFICATE_SHA1)
+    case "$SIGN" in
+        *[!0-9A-F]*) SIGN= ;;
+        ????????????????????????????????????????) ;;
+        *) SIGN= ;;
+    esac
+    [ -n "$SIGN" ] || { echo "release-certificate.env does not name the release certificate yet, so nothing can be released. See docs/releasing.md." >&2; exit 1; }
+    [ -f "$RELEASE_KEYCHAIN" ] || { echo "A release build needs the release certificate. Set RELEASE_KEYCHAIN to its keychain file, see docs/releasing.md." >&2; exit 1; }
+    # The certificate is self-signed, so macOS lists it as not trusted. That is expected.
+    security find-identity -p codesigning "$RELEASE_KEYCHAIN" | grep -q " $SIGN " ||
+        { echo "$RELEASE_KEYCHAIN does not have the certificate $SIGN from release-certificate.env." >&2; exit 1; }
+
+    . ./scripts/private-keychain-home.sh
+    SOURCE=
+    UNFINISHED=1
+    # A release that fails halfway must not leave an app that looks finished.
+    clean() {
+        cd "$ROOT"
+        [ -z "$SOURCE" ] || rm -rf "$SOURCE"
+        [ -z "$UNFINISHED" ] || rm -rf "$ROOT/build/release"
+        remove_private_home || exit 1
+    }
+    trap clean EXIT
+    trap 'exit 1' INT TERM HUP
+    # On macOS 15 and 26, codesign also needs the keychain in a search list. It gets a private one.
+    make_private_home "$RELEASE_KEYCHAIN"
+    HOME="$PRIVATE_HOME" security find-identity -p codesigning | grep -q " $SIGN " ||
+        { echo "macOS does not find the release certificate through the private keychain list." >&2; exit 1; }
+
+    # Only committed files, and nothing from earlier builds. Ignored files stay out too.
+    SOURCE=$(mktemp -d "${TMPDIR:-/tmp}/proofly-release.XXXXXX")
+    git archive --output="$SOURCE/source.tar" "$COMMIT"
+    tar -xf "$SOURCE/source.tar" -C "$SOURCE"
+    cd "$SOURCE"
+    # A release that cannot update itself could never be repaired. The messages do not show the values: one could be a private key by mistake.
+    . ./scripts/update-settings.sh
+else
+    SIGN="${SIGN_IDENTITY:--}"
+fi
 
 # The official llama.cpp build, pinned by checksum. To update, change both values.
 LLAMA=b13368
 LLAMA_SHA256=615d610946ca893197d29d6fe4fced29db4a65aafc06c6883617902cdf8b066c
 CACHE=.build/llama-$LLAMA
-if [ ! -f "$CACHE/llama-server" ]; then
-    mkdir -p .build
-    curl -fL --retry 3 -o "$CACHE.tar.gz" "https://github.com/ggml-org/llama.cpp/releases/download/$LLAMA/llama-$LLAMA-bin-macos-arm64.tar.gz"
-    echo "$LLAMA_SHA256  $CACHE.tar.gz" | shasum -a 256 -c -
+ARCHIVE=$ROOT/$CACHE.tar.gz
+if [ ! -f "$CACHE/llama-server" ]; then  # always true for a release
+    mkdir -p .build "$ROOT/.build"
+    if [ ! -f "$ARCHIVE" ]; then
+        curl -fL --retry 3 -o "$ARCHIVE.part" "https://github.com/ggml-org/llama.cpp/releases/download/$LLAMA/llama-$LLAMA-bin-macos-arm64.tar.gz"
+        mv "$ARCHIVE.part" "$ARCHIVE"
+    fi
+    # Check the same copy that is unpacked.
+    [ -z "$RELEASE" ] || cp "$ARCHIVE" "$CACHE.tar.gz"
+    echo "$LLAMA_SHA256  $CACHE.tar.gz" | shasum -a 256 -c - ||
+        { echo "$ARCHIVE does not have the expected checksum. Delete it and try again." >&2; exit 1; }
     tar -xzf "$CACHE.tar.gz" -C .build
 fi
 
 swift build -c release --product Proofly
-APP=build/Proofly.app
 rm -rf "$APP"
-UNFINISHED=$APP
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Helpers"
 BIN=$(swift build -c release --show-bin-path)
 cp "$BIN/Proofly" "$APP/Contents/MacOS/Proofly"
@@ -101,7 +140,8 @@ sign() {  # file, entitlements for a release, list of libraries
     HOME="$PRIVATE_HOME" codesign --force --sign "$SIGN" --keychain "$RELEASE_KEYCHAIN" --options runtime --timestamp=none ${2:+--entitlements "$2"} ${3:+--library-constraint "$3"} "$1"
 }
 # With the hardened runtime, a program loads only libraries from Apple or from its own team.
-# A self-signed certificate has no team, so these two programs need an exception. Nothing else gets it.
+# A self-signed certificate has no team, so llama-server needs an exception for its own libraries, and Proofly for Sparkle.
+# Nothing else gets it. Both also get the list of the libraries that were signed with them.
 EXCEPTION=scripts/release.entitlements
 
 # llama-server and only the libraries it loads.
@@ -155,9 +195,9 @@ if [ -n "$RELEASE" ]; then
     codesign --verify -R="identifier \"io.github.ayudovin.proofly\" and certificate leaf = H\"$SIGN\"" "$APP"
     remove_private_home
     UNFINISHED=
-    echo "Signed with the certificate $SIGN"
+    echo "Signed with the certificate $SIGN, built from $COMMIT"
 fi
 if [ -n "$TEST_FEED" ]; then echo "TEST BUILD, do not publish: updates from $TEST_FEED"
 elif [ -n "$RELEASE" ]; then echo "Updates from $UPDATE_FEED"
 else echo "Updates are off, as in every build without --release"; fi
-echo "Built $APP $VERSION ($BUILD)"
+echo "Built ${APP#"$ROOT/"} $VERSION ($BUILD)"

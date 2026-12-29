@@ -1,25 +1,26 @@
 #!/bin/bash
-# Creates and restores the two keys that every release needs: the signing certificate and the Sparkle update key.
+# Creates and restores the two keys that every release needs. Each has its own backup file with its own password.
 #
-#   release-keys.sh create <new folder>               makes both keys, once, and saves an encrypted backup
-#   release-keys.sh restore <backup> <new keychain>   puts the certificate into its own keychain file for build.sh --release
-#   release-keys.sh update-key <backup>               writes the update key to a pipe, for Sparkle's sign_update --ed-key-file -
+#   release-keys.sh create-certificate <new folder>        makes the signing certificate and saves an encrypted backup
+#   release-keys.sh create-update-key <new folder>         makes the Sparkle update key and saves an encrypted backup
+#   release-keys.sh restore <certificate backup> <new keychain>   makes a keychain file for build.sh --release
+#   release-keys.sh update-key <update key backup>         writes the update key to a pipe, for sign_update --ed-key-file -
 #
 # Asks for the password, or reads it from standard input if that is not a terminal.
-# Private keys and the password are never printed or passed as arguments. They travel through pipes between the programs below.
+# Private keys and passwords are never printed or passed as arguments. They travel through pipes between the programs below.
 # See docs/releasing.md for what remains.
 set -euo pipefail
 set +xva  # no tracing, which would print secrets, and no automatic export to other programs
 export LC_ALL=C  # the character ranges below depend on the language otherwise
 umask 077
-unset PASSWORD KEY CERTIFICATE UPDATE_KEY AGAIN ONCE
+unset PASSWORD KEY CERTIFICATE UPDATE_KEY AGAIN ONCE KEYCHAIN_PASSWORD
 NAME="Proofly Release"
 OPENSSL=/usr/bin/openssl
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/private-keychain-home.sh"
 
 fail() { echo "$1" >&2; exit 1; }
-usage() { sed -n '4,6s/^# *//p' "$0" >&2; exit 1; }
+usage() { sed -n '4,7s/^# *//p' "$0" >&2; exit 1; }
 
 temp=$(mktemp -d)
 terminal=$(stty -g 2>/dev/null) || terminal=
@@ -35,7 +36,7 @@ trap 'exit 1' INT TERM HUP
 
 read_password() {  # prompt, variable
     if [ -t 0 ]; then
-        read -rsp "$1: " "$2"
+        IFS= read -rsp "$1: " "$2"
         echo >&2
     else
         IFS= read -r "$2" || fail "No password."
@@ -49,39 +50,70 @@ cipher() { with_password $OPENSSL enc -aes-256-cbc -pbkdf2 -iter 600000 -md sha2
 public_part_of_key() { printf '%s\n' "$KEY" | $OPENSSL rsa -pubout 2>/dev/null; }
 public_part_of_certificate() { printf '%s\n' "$CERTIFICATE" | $OPENSSL x509 -noout -pubkey 2>/dev/null; }
 
-open_backup() {  # sets KEY, CERTIFICATE and UPDATE_KEY
-    local text
+read_backup() {  # prints what is in the backup
     [ -f "$1" ] || fail "There is no backup at $1."
-    # A wrong password can produce garbage without an error, so everything is checked below.
-    text=$(cipher -d -in "$1" 2>/dev/null | LC_ALL=C tr -d '\000') || fail "Wrong password, or the backup is damaged."
-    KEY=$(printf '%s\n' "$text" | LC_ALL=C sed -n '/^-----BEGIN RSA PRIVATE KEY/,/^-----END RSA PRIVATE KEY/p')
-    CERTIFICATE=$(printf '%s\n' "$text" | LC_ALL=C sed -n '/^-----BEGIN CERTIFICATE/,/^-----END CERTIFICATE/p')
-    UPDATE_KEY=$(printf '%s\n' "$text" | LC_ALL=C sed -n 's/^UPDATE_KEY=//p')
-    [ -n "$KEY" ] && [ -n "$CERTIFICATE" ] && [ -n "$UPDATE_KEY" ] || fail "Wrong password, or the backup is damaged."
+    # A wrong password can produce garbage without an error, so the callers check the content.
+    cipher -d -in "$1" 2>/dev/null | LC_ALL=C tr -d '\000' || fail "Wrong password, or the backup is damaged."
+}
+
+open_certificate() {  # sets KEY and CERTIFICATE
+    local text
+    text=$(read_backup "$1") || exit 1
+    KEY=$(printf '%s\n' "$text" | sed -n '/^-----BEGIN RSA PRIVATE KEY/,/^-----END RSA PRIVATE KEY/p')
+    CERTIFICATE=$(printf '%s\n' "$text" | sed -n '/^-----BEGIN CERTIFICATE/,/^-----END CERTIFICATE/p')
+    [ -n "$KEY" ] && [ -n "$CERTIFICATE" ] || fail "Wrong password, or this is not a backup of the certificate."
     [ "$(public_part_of_key)" = "$(public_part_of_certificate)" ] || fail "The key and the certificate in the backup do not belong together."
+}
+
+open_update_key() {  # sets UPDATE_KEY and PUBLIC_UPDATE_KEY
+    local text
+    text=$(read_backup "$1") || exit 1
+    UPDATE_KEY=$(printf '%s\n' "$text" | sed -n 's/^UPDATE_KEY=//p')
+    [ -n "$UPDATE_KEY" ] || fail "Wrong password, or this is not a backup of the update key."
     PUBLIC_UPDATE_KEY=$(printf '%s\n' "$UPDATE_KEY" | /usr/bin/swift "$here/public-update-key.swift") || fail "The update key in the backup is damaged."
 }
 
-show_public_parts() {
+show_certificate() {
     echo "Certificate SHA-1:  $(printf '%s\n' "$CERTIFICATE" | $OPENSSL x509 -noout -fingerprint -sha1 | sed 's/.*=//; s/://g')"
     echo "Valid until:        $(printf '%s\n' "$CERTIFICATE" | $OPENSSL x509 -noout -enddate | sed 's/.*=//')"
-    echo "Public update key:  $PUBLIC_UPDATE_KEY"
+}
+show_update_key() { echo "Public update key:  $PUBLIC_UPDATE_KEY"; }
+
+refuse_repository() {  # full path of a folder
+    local folder=$1
+    while :; do
+        [ ! -e "$folder/.git" ] || fail "$1 is inside a Git repository. Keep the keys out of it."
+        [ "$folder" != / ] || return 0
+        folder=$(dirname "$folder")
+    done
 }
 
-create() {
-    local folder=$1 parent
-    [ ! -e "$folder" ] && [ ! -L "$folder" ] || fail "$folder already exists. Existing keys are never replaced, so choose a new folder."
-    parent=$(cd "$(dirname "$folder")" && pwd) || fail "The folder around $folder does not exist."
-    if git -C "$parent" rev-parse --is-inside-work-tree >/dev/null 2>&1; then fail "$folder is inside a Git repository. Keep the keys out of it."; fi
+prepare_folder() {  # checks the new folder and asks for its password
+    local parent
+    [ ! -e "$1" ] && [ ! -L "$1" ] || fail "$1 already exists. Existing keys are never replaced, so choose a new folder."
+    parent=$(cd "$(dirname "$1")" && pwd -P) || fail "The folder around $1 does not exist."
+    refuse_repository "$parent"
 
-    [ ! -t 0 ] || echo "Choose a password of at least 20 characters and keep it in a password manager. Without it the backup is useless." >&2
+    [ ! -t 0 ] || echo "Choose a password of at least 20 characters that no other key has, and keep it in a password manager. Without it the backup is useless." >&2
     read_password "Password" PASSWORD
     [ ${#PASSWORD} -ge 20 ] || fail "The password must have at least 20 characters."
-    # The keychain tool cannot read other characters reliably.
-    case "$PASSWORD" in *[!\ -~]*|*\"*|*\\*) fail "Use only plain letters, digits, spaces and symbols, without \" and \\." ;; esac
+    # Other characters can be stored in more than one way, and would then not match on another Mac.
+    case "$PASSWORD" in *[!\ -~]*) fail "Use only plain letters, digits, spaces and symbols." ;; esac
     read_password "Password again" AGAIN
     [ "$PASSWORD" = "$AGAIN" ] || fail "The passwords are different."
+    mkdir "$temp/new"
+}
 
+save_folder() {  # new folder, name of the backup
+    mkdir "$1"  # fails if it appeared in the meantime
+    cp "$temp/new/$2" "$temp/new/public.txt" "$1/"
+    cat "$1/public.txt"
+    echo "Saved the encrypted backup $1/$2. Copy it to two other places, one of them offline, and away from its password."
+}
+
+create_certificate() {
+    local backup=proofly-certificate.backup made
+    prepare_folder "$1"
     cat > "$temp/certificate.cnf" <<C
 [req]
 prompt = no
@@ -98,64 +130,74 @@ C
     KEY=$($OPENSSL genrsa 3072 2>/dev/null)
     CERTIFICATE=$(printf '%s\n' "$KEY" | $OPENSSL req -new -x509 -sha256 -days 7305 -set_serial "0x$($OPENSSL rand -hex 8)" \
         -config "$temp/certificate.cnf" -key /dev/stdin)
-    UPDATE_KEY=$($OPENSSL rand -base64 32)
-
-    mkdir "$temp/new"
-    printf '%s\n%s\nUPDATE_KEY=%s\n' "$KEY" "$CERTIFICATE" "$UPDATE_KEY" | cipher -out "$temp/new/proofly-release-keys.backup"
+    printf '%s\n%s\n' "$KEY" "$CERTIFICATE" | cipher -out "$temp/new/$backup"
     # Read it back before anyone relies on it.
-    local made="$KEY$CERTIFICATE$UPDATE_KEY"
-    open_backup "$temp/new/proofly-release-keys.backup"
-    [ "$made" = "$KEY$CERTIFICATE$UPDATE_KEY" ] || fail "The backup could not be read back. Nothing was saved."
-    show_public_parts > "$temp/new/public.txt"
-    mkdir "$folder"  # fails if it appeared in the meantime
-    cp "$temp/new/proofly-release-keys.backup" "$temp/new/public.txt" "$folder/"
+    made=$KEY$CERTIFICATE
+    open_certificate "$temp/new/$backup"
+    [ "$made" = "$KEY$CERTIFICATE" ] || fail "The backup could not be read back. Nothing was saved."
+    show_certificate > "$temp/new/public.txt"
+    save_folder "$1" "$backup"
+}
 
-    cat "$folder/public.txt"
-    echo "Saved the encrypted backup in $folder. Copy it to two other places, away from its password."
+create_update_key() {
+    local backup=proofly-update-key.backup made
+    prepare_folder "$1"
+    made=$($OPENSSL rand -base64 32)
+    printf 'UPDATE_KEY=%s\n' "$made" | cipher -out "$temp/new/$backup"
+    open_update_key "$temp/new/$backup"
+    [ "$made" = "$UPDATE_KEY" ] || fail "The backup could not be read back. Nothing was saved."
+    show_update_key > "$temp/new/public.txt"
+    save_folder "$1" "$backup"
 }
 
 restore() {
     local keychain=$2 folder result
     [ ! -e "$keychain" ] && [ ! -L "$keychain" ] || fail "$keychain already exists. Existing keys are never replaced, so choose a new name."
     folder=$(cd "$(dirname "$keychain")" && pwd -P) || fail "The folder around $keychain does not exist."
+    refuse_repository "$folder"
     keychain=$folder/$(basename "$keychain")
     case "$keychain" in *[!A-Za-z0-9\ /._-]*) fail "Use only letters, digits, spaces and . _ - in the path of the keychain." ;; esac
-    read_password "Password of the backup" PASSWORD
-    open_backup "$1"
+    read_password "Password of the certificate backup" PASSWORD
+    open_certificate "$1"
 
-    # macOS imports a key with its certificate only from a file in an old format with weak encryption.
-    # So the file gets a random password of its own and is removed right after.
+    # macOS imports a key only from a file, and does not read AES there. So the file is encrypted with 3DES under a random
+    # password of its own, and removed right after. Not a p12 file: macOS ignores -x (not extractable) for those without saying so.
     ONCE=$($OPENSSL rand -hex 32)
     printf '%s\n' "$CERTIFICATE" > "$temp/certificate.pem"
-    printf '%s\n' "$KEY" | $OPENSSL pkcs12 -export -name "$NAME" -inkey /dev/stdin -in "$temp/certificate.pem" \
-        -out "$temp/import.p12" -passout fd:3 3< <(printf '%s\n' "$ONCE")
+    printf '%s\n' "$KEY" | $OPENSSL pkcs8 -topk8 -v2 des3 -out "$temp/import.pem" -passout fd:3 3< <(printf '%s\n' "$ONCE")
 
     # Keeps the default keychain and the search list out of reach.
     make_private_home "$keychain" || exit 1
+    # The keychain gets a random password that nobody learns, so the password of the backup does not open it.
+    KEYCHAIN_PASSWORD=$($OPENSSL rand -hex 32)
     # Commands on standard input, because arguments are visible to other programs.
     unfinished=$keychain
     result=$(printf '%s\n' \
-        "create-keychain -p \"$PASSWORD\" \"$keychain\"" \
-        "import \"$temp/import.p12\" -k \"$keychain\" -f pkcs12 -P $ONCE -T /usr/bin/codesign" \
-        "set-key-partition-list -S apple: -s -k \"$PASSWORD\" \"$keychain\"" | HOME="$PRIVATE_HOME" /usr/bin/security -i 2>&1) || true
-    rm -f "$temp/import.p12"
+        "create-keychain -p $KEYCHAIN_PASSWORD \"$keychain\"" \
+        "set-keychain-settings -l -u -t 1800 \"$keychain\"" \
+        "import \"$temp/import.pem\" -k \"$keychain\" -t priv -f pkcs8 -w -x -P $ONCE -T /usr/bin/codesign" \
+        "import \"$temp/certificate.pem\" -k \"$keychain\" -t cert -f x509" \
+        "set-key-partition-list -S apple: -s -k $KEYCHAIN_PASSWORD \"$keychain\"" | HOME="$PRIVATE_HOME" /usr/bin/security -i 2>&1) || true
+    rm -f "$temp/import.pem"
     case "$result" in *": returned "*) fail "macOS could not put the certificate into the keychain." ;; esac
     /usr/bin/security find-identity -p codesigning "$keychain" | grep -q "\"$NAME\"" || fail "The new keychain has no certificate."
 
     remove_private_home || exit 1
     unfinished=
 
-    show_public_parts
-    echo "Restored the certificate to $keychain. It has the password of the backup."
+    show_certificate
+    echo "Restored the certificate to $keychain. It locks after 30 minutes without use or when the Mac sleeps, and cannot be unlocked."
+    echo "Delete it after the release, and restore it again for the next one."
 }
 
 case "${1-}:$#" in
-    create:2) create "$2" ;;
+    create-certificate:2) create_certificate "$2" ;;
+    create-update-key:2) create_update_key "$2" ;;
     restore:3) restore "$2" "$3" ;;
     update-key:2)
         [ ! -t 1 ] || fail "This would show the private update key. Send it to another program through a pipe."
-        read_password "Password of the backup" PASSWORD
-        open_backup "$2"
+        read_password "Password of the update key backup" PASSWORD
+        open_update_key "$2"
         printf '%s\n' "$UPDATE_KEY" ;;
     *) usage ;;
 esac
