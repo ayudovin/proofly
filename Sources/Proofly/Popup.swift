@@ -7,7 +7,16 @@ struct Suggestion {
     var fix: String?
     var improved: String?
     var loadingImproved = false
-    var message: String?
+    var notice: Notice?
+}
+
+/// Shown instead of suggestions when a replacement needs the user's decision.
+struct Notice {
+    var message: String
+    var button: String
+    /// Whether it offers the previous clipboard. Then it goes away once that is back.
+    var restores = false
+    var action: () -> Void
 }
 
 struct SuggestionView: View {
@@ -35,8 +44,9 @@ struct SuggestionView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if let message = suggestion.message {
-                Label(message, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary)
+            if let notice = suggestion.notice {
+                Label(notice.message, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Button(notice.button, action: notice.action).controlSize(.small)
             }
             if let fix = texts[.fix] {
                 section("Fix mistakes", keys: "⌃⌥F", kind: .fix, text: fix)
@@ -147,6 +157,10 @@ final class Popup {
     var apply: (CheckKind) -> Void = { _ in }
     var dismiss: () -> Void = {}
     var isVisible: Bool { panel.isVisible }
+    /// Keeps the popup off the screen while a dialog is open, because it would cover the dialog.
+    var isPaused = false {
+        didSet { if isPaused { panel.orderOut(nil) } else if suggestion != nil { panel.orderFrontRegardless() } }
+    }
 
     init() {
         panel = Panel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
@@ -178,7 +192,7 @@ final class Popup {
         self.suggestion = suggestion
         panel.setFrame(PopupLayout.frame(size: size, near: anchor, in: area), display: true)
         panel.invalidateShadow()
-        panel.orderFrontRegardless()
+        if !isPaused { panel.orderFrontRegardless() }
     }
 
     /// Picks a width, and lets the texts scroll if the whole suggestion is still taller than `maxHeight`.

@@ -86,6 +86,8 @@ check("strips tags", Prompts.accept("<text>\nI went home.\n</text>", for: "I goe
 check("rejects an answer instead of a fix", Prompts.accept("Paris, of course!!!", for: "what is capital of France", kind: .fix) == nil)
 check("rejects runaway output", Prompts.accept(String(repeating: "a ", count: 99), for: "short text here", kind: .improve) == nil)
 
+checkReplacement()
+
 // Downloads, against a local server.
 let model = Data((0..<3_000_000).map { UInt8(truncatingIfNeeded: $0 &* 31 ^ ($0 >> 8)) })
 let server = try await TestServer(body: model)

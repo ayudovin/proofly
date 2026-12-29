@@ -52,13 +52,23 @@ The menu bar icon lets you turn Proofly off, for one app or everywhere, and star
 - The only thing Proofly downloads is the model, from Hugging Face, when you click Download. It makes no other internet requests.
 - Your text is not logged or written to disk. Recent suggestions are kept in memory until you quit.
 - Fields that macOS marks as secure, such as passwords, are skipped. Terminals, code editors and password managers are off by default.
-- If an app ignores a direct replacement, Proofly pastes through the clipboard and then restores its contents.
+- If an app ignores a direct replacement, Proofly pastes through the clipboard. What it writes there is marked as temporary for
+  clipboard managers and as "this Mac only", so Universal Clipboard should not share it. Restored contents are marked the same way.
+- Your previous clipboard is kept in memory and restored once the suggestion was read and appears in the text, or that app quits.
 
 ## Limitations
 
 - Suggestions can be wrong or miss mistakes. Read them before accepting.
 - Tried by hand in TextEdit and Telegram. Other apps may not share their text; Google Docs usually does not.
 - Only the paragraph around the cursor is checked, up to 1,200 characters.
+- macOS does not tell Proofly whether an app has handled a paste. If the suggestion does not appear within about two seconds, it stays
+  on the clipboard and Proofly offers **Restore Previous Clipboard**, also in its menu, for as long as it runs. This also happens if the
+  app changes the pasted text, except for curly quotes and no-break spaces, or if you edit the pasted text right away.
+- If you restore, or copy something else, while the app is still going to paste, the app will paste that instead. The same can happen if you
+  edit the paragraph into the suggestion while waiting and a clipboard manager has already read the clipboard.
+- Quitting asks before forgetting your previous clipboard. A crash or force quit loses it.
+- If the clipboard holds something Proofly cannot save completely, it does not paste. It offers **Copy Suggestion** instead, which
+  replaces your clipboard.
 - Replacing text in rich text editors may drop formatting inside the paragraph.
 
 ## Troubleshooting
@@ -77,13 +87,15 @@ To avoid this, build with your own certificate: `SIGN_IDENTITY="Apple Developmen
 | `Sources/ProoflyCore` | Paragraph selection, language detection, prompts, diff, popup size and position. No UI. |
 | `Sources/Proofly/Engine.swift` | Starts the bundled llama-server and sends requests |
 | `Sources/Proofly/Setup.swift`, `Sources/ProoflyCore/ModelDownload.swift` | First-launch window and model download |
+| `Sources/ProoflyCore/Replacement.swift`, `ClipboardLoan.swift` | Replace directly or by pasting, and keep the clipboard safe |
 | `Sources/Proofly/FocusedField.swift`, `FieldMonitor.swift` | Read and replace text through the Accessibility API |
 | `Sources/Proofly/Popup.swift`, `AppController.swift` | Popup, menu and app state |
 
 ```sh
-swift run CoreChecks                                              # logic and download checks, no model needed
+swift run CoreChecks                                              # logic, clipboard and download checks, no model needed
 build/Proofly.app/Contents/MacOS/Proofly --check "I has a apple"   # try the model on some text
 build/Proofly.app/Contents/MacOS/Proofly --e2e                     # type, suggest and replace in Proofly's own window
+build/Proofly.app/Contents/MacOS/Proofly --paste-check             # replace in a window that pastes late or never; uses a private clipboard
 ```
 
 **Adding a language:** add it to `Language.enabled` in `Language.swift` and give it a few worked examples in
