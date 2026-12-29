@@ -204,6 +204,7 @@ check("can be cancelled and keeps its progress", problem is CancellationError &&
 try? FileManager.default.removeItem(at: scratch)
 
 checkOldSettings()
+checkPermission()
 
 print(failures == 0 ? "All checks passed" : "\(failures) failed")
 exit(failures == 0 ? 0 : 1)
