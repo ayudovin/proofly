@@ -6,7 +6,7 @@ public enum PopupLayout {
     /// Tried in order: long suggestions get a wider popup before they get a very tall one.
     public static let widths: [CGFloat] = [380, 500, 620]
     static let comfortableHeight: CGFloat = 420
-    /// With less room than this beside the anchor, a long suggestion is hard to read, so the popup covers the anchor instead.
+    /// With less room than this beside the anchor, a long suggestion is hard to read, so the popup covers the anchor if it does not fit.
     static let minimumHeight: CGFloat = 240
     static let gap: CGFloat = 8
 
@@ -18,18 +18,36 @@ public enum PopupLayout {
         return screens.indices.min { distance(screens[$0]) < distance(screens[$1]) }
     }
 
-    /// The most height the popup can take without covering the anchor. If that is too little, it may use the whole area:
-    /// the anchor is then usually a large text field whose app does not report where the last character is.
-    public static func maxHeight(near anchor: CGRect, in area: CGRect) -> CGFloat {
+    /// A width, the height the whole suggestion needs at that width, and the height the popup may take.
+    public struct Fit: Equatable, Sendable {
+        public let width, needed, maxHeight: CGFloat
+
+        public init(width: CGFloat, needed: CGFloat, maxHeight: CGFloat) {
+            self.width = width
+            self.needed = needed
+            self.maxHeight = maxHeight
+        }
+    }
+
+    /// Uses the space below or above the anchor if the suggestion fits there at any width, or if there is enough room to scroll.
+    /// Otherwise the popup may use the whole area and cover the anchor, which is then usually a large text field whose app
+    /// does not report where the last character is.
+    public static func fit(near anchor: CGRect, in area: CGRect, height: (CGFloat) -> CGFloat) -> Fit {
         let below = anchor.minY - gap - area.minY, above = area.maxY - anchor.maxY - gap
-        let beside = max(below, above)
-        return beside < minimumHeight ? area.height : min(beside, area.height)
+        let beside = fit(maxHeight: min(max(below, above), area.height), in: area, height: height)
+        if beside.needed <= beside.maxHeight || beside.maxHeight >= minimumHeight { return beside }
+        return fit(maxHeight: area.height, in: area, height: height)
     }
 
     /// The narrowest width with a comfortable height, or the widest one that fits in the area.
-    public static func width(maxHeight: CGFloat, in area: CGRect, height: (CGFloat) -> CGFloat) -> CGFloat {
+    private static func fit(maxHeight: CGFloat, in area: CGRect, height: (CGFloat) -> CGFloat) -> Fit {
+        var result = Fit(width: 0, needed: .infinity, maxHeight: maxHeight)
         let possible = widths.filter { $0 <= area.width }
-        return possible.first { height($0) <= min(maxHeight, comfortableHeight) } ?? possible.last ?? area.width
+        for width in possible.isEmpty ? [area.width] : possible {
+            result = Fit(width: width, needed: height(width), maxHeight: maxHeight)
+            if result.needed <= min(maxHeight, comfortableHeight) { break }
+        }
+        return result
     }
 
     /// Divides the height between texts. A short text gets all it needs, and the long ones share the rest.

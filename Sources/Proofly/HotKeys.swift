@@ -1,10 +1,10 @@
 import Carbon.HIToolbox
+import ProoflyCore
 
-/// Global shortcuts, registered only while a suggestion is on screen.
+/// Global shortcuts, registered only while a suggestion or a notice is on screen.
 final class HotKeys {
-    enum Action: UInt32, CaseIterable { case fix = 1, improve, dismiss }
-    var handler: (Action) -> Void = { _ in }
-    private var keys: [EventHotKeyRef] = []
+    var handler: (Shortcut) -> Void = { _ in }
+    private var keys: [Shortcut: EventHotKeyRef] = [:]
 
     init() {
         var type = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
@@ -12,16 +12,20 @@ final class HotKeys {
             var id = EventHotKeyID()
             GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID), nil,
                               MemoryLayout<EventHotKeyID>.size, nil, &id)
-            if let context, let action = Action(rawValue: id.id) {
+            if let context, let action = Shortcut(rawValue: id.id) {
                 Unmanaged<HotKeys>.fromOpaque(context).takeUnretainedValue().handler(action)
             }
             return noErr
         }, 1, &type, Unmanaged.passUnretained(self).toOpaque(), nil)
     }
 
-    func enable() {
-        guard keys.isEmpty else { return }
-        for action in Action.allCases {
+    /// Registers these shortcuts and gives all others back to other apps.
+    func enable(_ wanted: Set<Shortcut>) {
+        for (action, key) in keys where !wanted.contains(action) {
+            UnregisterEventHotKey(key)
+            keys[action] = nil
+        }
+        for action in wanted where keys[action] == nil {
             // No Return here: pressed just after the popup closed, it would reach a messenger and might send the text.
             // Key codes are physical, so the shortcuts work in any keyboard layout.
             let key: Int
@@ -33,12 +37,7 @@ final class HotKeys {
             var ref: EventHotKeyRef?
             RegisterEventHotKey(UInt32(key), UInt32(controlKey | optionKey), EventHotKeyID(signature: 0x50524F46, id: action.rawValue),
                                 GetApplicationEventTarget(), 0, &ref)
-            if let ref { keys.append(ref) }
+            keys[action] = ref
         }
-    }
-
-    func disable() {
-        keys.forEach { UnregisterEventHotKey($0) }
-        keys = []
     }
 }
