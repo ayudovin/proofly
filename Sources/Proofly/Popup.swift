@@ -14,8 +14,8 @@ struct Suggestion {
 struct Notice {
     var message: String
     var button: String
-    /// Stay on screen when the user types or switches apps.
-    var stays = false
+    /// Whether it offers the previous clipboard. Then it goes away once that is back.
+    var restores = false
     var action: () -> Void
 }
 
@@ -90,6 +90,10 @@ final class Popup {
     var apply: (CheckKind) -> Void = { _ in }
     var dismiss: () -> Void = {}
     var isVisible: Bool { panel.isVisible }
+    /// Keeps the popup off the screen while a dialog is open, because it would cover the dialog.
+    var isPaused = false {
+        didSet { if isPaused { panel.orderOut(nil) } else if suggestion != nil { panel.orderFrontRegardless() } }
+    }
 
     init() {
         panel = Panel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
@@ -115,7 +119,7 @@ final class Popup {
         origin.y = min(max(origin.y, area.minY), area.maxY - size.height)
         panel.setFrame(NSRect(origin: origin, size: size), display: true)
         panel.invalidateShadow()
-        panel.orderFrontRegardless()
+        if !isPaused { panel.orderFrontRegardless() }
     }
 
     func snapshot() -> Data? {

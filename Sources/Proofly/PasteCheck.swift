@@ -5,6 +5,7 @@ import ProoflyCore
 private final class StubbornTextView: NSTextView {
     var board = NSPasteboard.general
     var pasteDelay: Double?
+    var curlyQuotes = false
     /// Typed one character at a time once the paste, if any, has landed.
     var typing = ""
 
@@ -14,7 +15,8 @@ private final class StubbornTextView: NSTextView {
         guard event.modifierFlags.contains(.command), event.keyCode == 9 else { return super.performKeyEquivalent(with: event) }
         guard let pasteDelay else { type(); return true }
         DispatchQueue.main.asyncAfter(deadline: .now() + pasteDelay) { [self] in
-            insertText(board.string(forType: .string) ?? "", replacementRange: selectedRange())
+            let pasted = board.string(forType: .string) ?? ""
+            insertText(curlyQuotes ? pasted.replacingOccurrences(of: "'", with: "\u{2019}") : pasted, replacementRange: selectedRange())
             type()
         }
         return true
@@ -26,6 +28,11 @@ private final class StubbornTextView: NSTextView {
         insertText(String(next), replacementRange: selectedRange())
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) { self.type() }
     }
+}
+
+/// Promises data that never comes, so the clipboard cannot be saved.
+private final class Broken: NSObject, NSPasteboardItemDataProvider {
+    func pasteboard(_ pasteboard: NSPasteboard?, item: NSPasteboardItem, provideDataForType type: NSPasteboard.PasteboardType) {}
 }
 
 /// `Proofly --paste-check [notice.png]`: replaces text in the app's own stubborn window, using a private pasteboard.
@@ -54,20 +61,26 @@ enum PasteCheck {
             controller.monitor.start()
             print("Accessibility permission: \(AXIsProcessTrusted())")
 
-            @MainActor func scenario(_ name: String, delay: Double?, typing: String = "", wait: Double, field: String, clipboard: String, notice: Bool,
-                          then next: (() -> Void)? = nil) async {
+            @MainActor func scenario(_ name: String, delay: Double?, typing: String = "", fix: String? = nil, broken: Bool = false, wait: Double,
+                                          field: String, clipboard: String, notice: Bool,
+                                          afterOneSecond: (() -> Void)? = nil, then next: (() -> Void)? = nil) async {
                 guard NSApp.isActive else { print("SKIP \(name): the window is not in front"); failures += 1; return }
                 board.clearContents()
-                board.setString("OLD", forType: .string)
+                let item = NSPasteboardItem(), provider = Broken()
+                item.setString("OLD", forType: .string)
+                if broken { item.setDataProvider(provider, forTypes: [.init("local.proofly.broken")]) }
+                board.writeObjects([item])
+                controller.popup.hide()
                 text.string = "First.\n\(original)\nLast."
                 text.setSelectedRange(NSRange(location: 12, length: 0))
                 text.pasteDelay = delay
                 text.typing = typing
-                await sleep(0.1)
+                await sleep(0.7)  // the monitor has to see the field first
                 guard let focused = FocusedField.current(pid: getpid()), let target = TextTarget.around(caret: 12, in: focused.text) else {
                     print("FAIL \(name): cannot read the window"); failures += 1; return
                 }
-                controller.replace(target, in: focused, with: fixed)
+                controller.replace(target, in: focused, with: fix ?? fixed)
+                if let afterOneSecond { DispatchQueue.main.asyncAfter(deadline: .now() + 1.1, execute: afterOneSecond) }
                 var shown = false
                 let end = Date().addingTimeInterval(wait)
                 while Date() < end {
@@ -76,8 +89,9 @@ enum PasteCheck {
                 }
                 let paragraph = text.string.dropFirst("First.\n".count).dropLast("\nLast.".count)
                 let now = board.string(forType: .string) ?? "nothing"
-                let ok = paragraph == field && now == clipboard && shown == notice
-                print("\(ok ? "ok  " : "FAIL") \(name)\n       field: \(paragraph) | clipboard: \(now) | notice: \(shown)")
+                let stayed = controller.popup.suggestion?.notice != nil && controller.popup.isVisible
+                let ok = paragraph == field && now == clipboard && shown == notice && stayed == notice
+                print("\(ok ? "ok  " : "FAIL") \(name)\n       field: \(paragraph) | clipboard: \(now) | notice: \(!shown ? "no" : stayed ? "yes" : "vanished")")
                 if !ok { failures += 1 }
                 next?()
             }
@@ -91,14 +105,37 @@ enum PasteCheck {
             let late = text.string.contains(fixed) && board.string(forType: .string) == "OLD" && controller.popup.suggestion == nil
             print("\(late ? "ok  " : "FAIL") pastes after 4 s, after that"); if !late { failures += 1 }
             await scenario("never pastes", delay: nil, wait: 3.2, field: original, clipboard: fixed, notice: true) {
+                // The quit question must not be covered. Cancel it, as the user could.
+                var covered = true
+                let timer = Timer(timeInterval: 0.5, repeats: false) { _ in
+                    MainActor.assumeIsolated { covered = controller.popup.isVisible }
+                    NSApp.stopModal(withCode: .alertThirdButtonReturn)
+                }
+                RunLoop.main.add(timer, forMode: .common)
+                let ok = controller.applicationShouldTerminate(NSApp) == .terminateCancel && !covered && controller.popup.isVisible
+                print("\(ok ? "ok  " : "FAIL") the notice makes way for the quit question and comes back"); if !ok { failures += 1 }
+                window.makeKeyAndOrderFront(nil)
                 if let screenshot { try? controller.popup.snapshot()?.write(to: URL(fileURLWithPath: screenshot)) }
                 controller.popup.suggestion?.notice?.action()
             }
             let restored = board.string(forType: .string) == "OLD" && controller.popup.suggestion == nil
-            print("\(restored ? "ok  " : "FAIL") Restore Clipboard brings the old contents back"); if !restored { failures += 1 }
+            print("\(restored ? "ok  " : "FAIL") Restore Previous Clipboard brings the old contents back"); if !restored { failures += 1 }
             await scenario("never pastes, user keeps typing", delay: nil, typing: "Oh", wait: 3.2, field: "Oh", clipboard: fixed, notice: true) {
                 controller.restoreClipboard()
             }
+            text.curlyQuotes = true
+            await scenario("changes quotes when pasting", delay: 1.5, fix: "It's an apple.", wait: 2.8,
+                           field: "It\u{2019}s an apple.", clipboard: "OLD", notice: false)
+            text.curlyQuotes = false
+            await scenario("pastes after 1 s, but the user has typed the suggestion", delay: 1, wait: 2.8, field: fixed + fixed, clipboard: "OLD", notice: false,
+                           afterOneSecond: { text.insertText(fixed, replacementRange: text.selectedRange()) })
+            await scenario("clipboard cannot be saved, and the user types on", delay: 0, broken: true, wait: 3, field: original + "!", clipboard: "OLD", notice: true,
+                           afterOneSecond: { text.insertText("!", replacementRange: text.selectedRange()) }) {
+                if let screenshot { try? controller.popup.snapshot()?.write(to: URL(fileURLWithPath: screenshot + ".failure.png")) }
+                controller.popup.suggestion?.notice?.action()
+            }
+            let copied = board.string(forType: .string) == fixed && controller.popup.suggestion == nil
+            print("\(copied ? "ok  " : "FAIL") Copy Suggestion copies it"); if !copied { failures += 1 }
             board.releaseGlobally()
             print(failures == 0 ? "PASS" : "\(failures) failed")
             exit(failures == 0 ? 0 : 1)

@@ -82,12 +82,14 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard clipboard.isActive else { return .terminateNow }
         let alert = NSAlert()
-        alert.messageText = "Restore what you copied before?"
-        alert.informativeText = "A suggestion is still on the clipboard because an app has not pasted it. Proofly forgets your earlier clipboard when it quits."
+        alert.messageText = "Restore your previous clipboard?"
+        alert.informativeText = "The suggestion is still on the clipboard because Proofly couldn't confirm that the app pasted it. Proofly forgets your previous clipboard when it quits."
         alert.addButton(withTitle: "Restore and Quit")
         alert.addButton(withTitle: "Quit Without Restoring")
         alert.addButton(withTitle: "Cancel")
         NSApp.activate(ignoringOtherApps: true)
+        popup.isPaused = true
+        defer { popup.isPaused = false }
         switch alert.runModal() {
         case .alertFirstButtonReturn: clipboard.giveBack(); return .terminateNow
         case .alertSecondButtonReturn: return .terminateNow
@@ -169,7 +171,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
     }
 
     private func hideSuggestion() {
-        if popup.suggestion?.notice?.stays != true { popup.hide() }
+        // A notice may be the only way to the suggestion or the clipboard, so only the user closes it.
+        if popup.suggestion?.notice == nil { popup.hide() }
         hotKeys.disable()
     }
 
@@ -209,7 +212,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
             if state == .replaced { monitor.acceptCurrentText(of: field) }
             DispatchQueue.main.async {
                 guard let self else { return }
-                if !self.clipboard.isActive, self.popup.suggestion?.notice?.stays == true { self.popup.hide() }
+                if !self.clipboard.isActive, self.popup.suggestion?.notice?.restores == true { self.popup.hide() }
                 switch state {
                 case .replaced: break
                 case .waiting:
@@ -226,7 +229,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
     private func showFailure(_ text: String) {
         // Copying now would drop the clipboard saved for an earlier paste, so offer that one back first.
         if clipboard.isActive { return showClipboardNotice() }
-        show(Notice(message: "Couldn't confirm the replacement. If the text hasn't changed, copy the suggestion and paste it yourself.",
+        show(Notice(message: "Couldn't confirm the replacement. If the text hasn't changed, copy the suggestion and paste it yourself. "
+                        + "Copying it replaces what is on your clipboard.",
                     button: "Copy Suggestion") { [weak self] in
             self?.clipboard.copy(text)
             self?.popup.hide()
@@ -234,9 +238,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
     }
 
     private func showClipboardNotice() {
-        show(Notice(message: "The app hasn't pasted the suggestion yet, so it is still on the clipboard. Proofly keeps what you copied before. "
-                        + "Restore it only if the app is not going to paste: a late paste would insert it into your text.",
-                    button: "Restore Clipboard", stays: true) { [weak self] in self?.restoreClipboard() })
+        show(Notice(message: "The suggestion is still on the clipboard because Proofly couldn't confirm that the app pasted it. Your previous clipboard is saved. "
+                        + "If the app may still paste, wait: after you restore, the app would paste your previous clipboard instead.",
+                    button: "Restore Previous Clipboard", restores: true) { [weak self] in self?.restoreClipboard() })
     }
 
     private func show(_ notice: Notice) {
@@ -245,7 +249,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
 
     @objc func restoreClipboard() {
         clipboard.giveBack()
-        if !clipboard.isActive, popup.suggestion?.notice?.stays == true { popup.hide() }
+        if !clipboard.isActive, popup.suggestion?.notice?.restores == true { popup.hide() }
     }
 
     private func dismiss() {

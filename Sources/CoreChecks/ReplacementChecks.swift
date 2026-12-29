@@ -8,8 +8,11 @@ private final class FakeApp: ReplaceableField {
     var direct = DirectResult.accepted, directWorks = false
     var pasteDelay: Double?, typing = "", pasted: String?
     var isInFront = true, isGone = false, answers = true, sendsKeys = true, freezeOnPaste = false
+    /// What the app makes of pasted text.
+    var convert: (String) -> String = { $0 }
     /// The moment our ⌘V is sent, to change something right before it.
     var beforePaste: () -> Void = {}
+    var afterDirect: () -> Void = {}
     private var clock = 0.0, pasteAt: Double?, selectedTextReads = 0
 
     init(_ text: String, _ board: NSPasteboard) { self.text = text; self.board = board }
@@ -19,7 +22,7 @@ private final class FakeApp: ReplaceableField {
         if let pasteAt, clock >= pasteAt {
             self.pasteAt = nil
             pasted = board.string(forType: .string)
-            insert((pasted ?? "") + typing)
+            insert(convert(pasted ?? "") + typing)
         }
     }
     func insert(_ new: String) {
@@ -35,6 +38,7 @@ private final class FakeApp: ReplaceableField {
     func select(_ range: NSRange) -> Bool { selection = range; return true }
     func replaceSelection(with new: String) -> DirectResult {
         if directWorks { insert(new + typing) }
+        afterDirect()
         return direct
     }
     func pressPaste() -> Bool {
@@ -42,6 +46,30 @@ private final class FakeApp: ReplaceableField {
         if freezeOnPaste { answers = false }
         return sendsKeys
     }
+}
+
+/// Records how the block writes to pasteboards: the options of every new contents, or nil for `clearContents`, which has none.
+private func recordWrites(_ block: () -> Void) -> [UInt?] {
+    typealias Prepare = @convention(c) (NSPasteboard, Selector, UInt) -> Int
+    typealias Clear = @convention(c) (NSPasteboard, Selector) -> Int
+    let prepareName = NSSelectorFromString("prepareForNewContentsWithOptions:"), clearName = NSSelectorFromString("clearContents")
+    let prepare = class_getInstanceMethod(NSPasteboard.self, prepareName)!, clear = class_getInstanceMethod(NSPasteboard.self, clearName)!
+    let oldPrepare = method_getImplementation(prepare), oldClear = method_getImplementation(clear)
+    var writes: [UInt?] = []
+    let newPrepare: @convention(block) (NSPasteboard, UInt) -> Int = { board, options in
+        writes.append(options)
+        return unsafeBitCast(oldPrepare, to: Prepare.self)(board, prepareName, options)
+    }
+    let newClear: @convention(block) (NSPasteboard) -> Int = { board in
+        writes.append(nil)
+        return unsafeBitCast(oldClear, to: Clear.self)(board, clearName)
+    }
+    method_setImplementation(prepare, imp_implementationWithBlock(newPrepare))
+    method_setImplementation(clear, imp_implementationWithBlock(newClear))
+    block()
+    method_setImplementation(prepare, oldPrepare)
+    method_setImplementation(clear, oldClear)
+    return writes
 }
 
 func checkReplacement() {
@@ -149,10 +177,85 @@ func checkReplacement() {
     // The original contains the suggestion, or it is already elsewhere in the field.
     (app, clipboard, job) = setUp("Hello my friend .", from: "Hello my friend .", to: "Hello my friend")
     check("a suggestion inside the original does not count as pasted", job.start() == .waiting)
-    app.insert("Hello my friend, and more")
-    check("and is found once the original is gone", job.check() == .replaced && hasOld)
+    (app, clipboard, job) = setUp("Hello my friend .", from: "Hello my friend .", to: "Hello my friend")
+    app.pasteDelay = 5
+    app.typing = ", and more"
+    check("and is found once it was pasted", job.start() == .waiting && poll(job, app, seconds: 10) == .replaced && hasOld)
     (app, clipboard, job) = setUp("\(new)\n\(old)")
     check("a suggestion elsewhere in the field does not count as pasted", job.start() == .waiting && hasNew)
+
+    // The user edits the paragraph into the suggestion before a late paste.
+    for (from, to) in [("Thanks for your help !", "Thanks for your help"), (old, new)] {
+        (app, clipboard, job) = setUp("First.\n\(from)\nLast.", from: from, to: to)
+        app.pasteDelay = 5
+        var state = job.start()
+        app.insert(to)
+        check("editing into \"\(to)\" is not taken for the paste", state == .waiting && job.check() == .waiting && clipboard.isActive)
+        state = poll(job, app, seconds: 10)
+        check("and the late paste gets the suggestion", state == .replaced && app.pasted == to && hasOld)
+    }
+
+    // The app changes the text when pasting.
+    let plain = "It's \"fine\" by me."
+    for (name, changed) in [("curly quotes", "It\u{2019}s \u{201C}fine\u{201D} by me."), ("no-break spaces", "It's\u{A0}\"fine\" by\u{A0}me.")] {
+        (app, clipboard, job) = setUp("Its \"fine\" by me.", from: "Its \"fine\" by me.", to: plain)
+        app.convert = { _ in changed }
+        app.pasteDelay = 1
+        check("recognises a paste with \(name)", job.start() == .waiting && poll(job, app, seconds: 10) == .replaced && hasOld)
+    }
+    (app, clipboard, job) = setUp("It\u{2019}s fine by me.", from: "It\u{2019}s fine by me.", to: "It's fine by me.")
+    _ = job.start()
+    _ = board.string(forType: .string)  // a clipboard manager
+    check("an untouched original is not taken for a paste with other quotes", job.check() == .waiting && clipboard.isActive)
+
+    // Failures leave no selection that the next key would replace.
+    var caretBehind: Bool { app.selection == NSRange(location: 21, length: 0) }
+    (app, clipboard, job) = setUp()
+    app.isInFront = false
+    check("deselects after a failure", job.start() == .failed && caretBehind)
+    (app, clipboard, job) = setUp()
+    _ = job.start()
+    check("keeps the selection while the app may still paste", app.selection.length == old.utf16.count)
+    clipboard.giveBack()
+    check("deselects once the user restores the clipboard", job.check() == .failed && caretBehind)
+    (app, clipboard, job) = setUp()
+    app.afterDirect = { [unowned app] in app.insert("typed") }
+    check("typing before the paste: fails within two seconds", job.start() == .waiting && poll(job, app, seconds: 2) == .failed && hasOld)
+    (app, clipboard, job) = setUp()
+    app.beforePaste = { [unowned app] in app.insert(new) }
+    check("notices a direct replacement that lands just before pasting", job.start() == .replaced && hasOld)
+
+    // This Mac only.
+    fill()
+    let writes = recordWrites {
+        let clipboard = ClipboardLoan(board)
+        let loan = clipboard.lend(new)
+        clipboard.giveBack(loan)
+        clipboard.copy(new)
+    }
+    check("lending, giving back and copying stay on this Mac", writes == Array(repeating: NSPasteboard.ContentsOptions.currentHostOnly.rawValue, count: 3))
+
+    // Another app delivers its data slowly.
+    final class Slow: NSObject, NSPasteboardItemDataProvider {
+        let asked = DispatchSemaphore(value: 0), deliver = DispatchSemaphore(value: 0)
+        func pasteboard(_ pasteboard: NSPasteboard?, item: NSPasteboardItem, provideDataForType type: NSPasteboard.PasteboardType) {
+            asked.signal()
+            _ = deliver.wait(timeout: .now() + 2)
+            item.setString("OLD", forType: type)
+        }
+    }
+    let slow = Slow(), slowItem = NSPasteboardItem(), slowLoan = ClipboardLoan(board), lent = DispatchSemaphore(value: 0)
+    slowItem.setDataProvider(slow, forTypes: [.string])
+    board.clearContents()
+    board.writeObjects([slowItem])
+    DispatchQueue.global().async { _ = slowLoan.lend(new); lent.signal() }
+    let asked = slow.asked.wait(timeout: .now() + 2) == .success, started = Date()
+    _ = slowLoan.isActive
+    let waited = Date().timeIntervalSince(started)
+    slow.deliver.signal()
+    lent.wait()
+    check("slow clipboard data does not block the menu", asked && waited < 0.2 && slowLoan.isActive)
+    slowLoan.giveBack()
 
     // Contents that cannot be saved.
     final class Broken: NSObject, NSPasteboardItemDataProvider {

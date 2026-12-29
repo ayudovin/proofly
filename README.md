@@ -50,7 +50,7 @@ The menu bar icon lets you turn Proofly off, for one app or everywhere, and star
 - Fields that macOS marks as secure, such as passwords, are skipped. Terminals, code editors and password managers are off by default.
 - If an app ignores a direct replacement, Proofly pastes through the clipboard. What it writes there is marked as temporary for
   clipboard managers and as "this Mac only", so Universal Clipboard should not share it. Restored contents are marked the same way.
-- What you had copied is kept in memory and restored once the suggestion appears in the text or that app quits.
+- Your previous clipboard is kept in memory and restored once the suggestion was read and appears in the text, or that app quits.
 
 ## Limitations
 
@@ -58,9 +58,13 @@ The menu bar icon lets you turn Proofly off, for one app or everywhere, and star
 - Tried by hand in TextEdit and Telegram. Other apps may not share their text; Google Docs usually does not.
 - Only the paragraph around the cursor is checked, up to 1,200 characters.
 - macOS does not tell Proofly whether an app has handled a paste. If the suggestion does not appear within about two seconds, it stays
-  on the clipboard and Proofly offers **Restore Clipboard**, also in its menu, for as long as it runs. If you restore, or copy something
-  else, while the app is still going to paste, the app will paste that instead. Quitting asks first; a crash or force quit loses the saved contents.
-- If the clipboard holds something Proofly cannot save completely, it does not paste. It offers to copy the suggestion instead.
+  on the clipboard and Proofly offers **Restore Previous Clipboard**, also in its menu, for as long as it runs. This also happens if the
+  app changes the pasted text, except for curly quotes and no-break spaces, or if you edit the pasted text right away.
+- If you restore, or copy something else, while the app is still going to paste, the app will paste that instead. The same can happen if you
+  edit the paragraph into the suggestion while waiting and a clipboard manager has already read the clipboard.
+- Quitting asks before forgetting your previous clipboard. A crash or force quit loses it.
+- If the clipboard holds something Proofly cannot save completely, it does not paste. It offers **Copy Suggestion** instead, which
+  replaces your clipboard.
 - Replacing text in rich text editors may drop formatting inside the paragraph.
 
 ## Troubleshooting

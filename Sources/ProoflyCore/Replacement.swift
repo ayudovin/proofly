@@ -19,7 +19,7 @@ public enum DirectResult { case accepted, refused, noAnswer }
 /// Replaces a paragraph directly, or by pasting if the app ignores that.
 ///
 /// macOS does not say whether an app has handled ⌘V. So after pasting, the clipboard gets its old contents back only once
-/// the suggestion shows up in the field, the app quits, or the user asks for it. Until then the state is `waiting`.
+/// the suggestion was read and shows up in the field, the app quits, or the user asks for it. Until then the state is `waiting`.
 /// Use it from one queue only.
 public final class Replacement: @unchecked Sendable {
     public enum State { case replaced, waiting, failed }
@@ -53,16 +53,19 @@ public final class Replacement: @unchecked Sendable {
         if appears(tries: direct == .refused ? 1 : 10) { return .replaced }
         // The app may still act on the request, so pasting as well could insert the text twice.
         guard direct != .noAnswer, let now = field.currentText() else { return .waiting }
-        guard now == before else { return direct == .accepted ? .waiting : .failed }
+        guard now == before else {
+            checksLeft = 5  // the app answers, so it will not take much longer
+            return direct == .accepted ? .waiting : fail()
+        }
 
         // Some apps ignore the call above. Paste instead, but only over exactly the original text.
         func ready() -> Bool { field.selectedText() == target.text && field.isInFront }
-        guard field.select(range) else { return .failed }
+        guard field.select(range) else { return fail() }
         pause(0.06)
-        guard ready(), let loan = clipboard.lend(replacement) else { return .failed }
+        guard ready(), let loan = clipboard.lend(replacement) else { return fail() }
         guard ready(), field.pressPaste() else {
             clipboard.giveBack(loan)  // nothing was sent, so nothing can paste it
-            return .failed
+            return fail()
         }
         self.loan = loan
         return appears(tries: 10) ? finish(.replaced) : .waiting
@@ -72,9 +75,27 @@ public final class Replacement: @unchecked Sendable {
     public func check() -> State {
         if appears(tries: 1) { return finish(.replaced) }
         if field.isGone { return finish(.failed) }
-        if let loan { return clipboard.isActive(loan) ? .waiting : .failed }
+        if let loan {
+            if clipboard.isActive(loan) { return .waiting }
+            // The user restored the clipboard. If the app still pastes, it should not replace the paragraph.
+            if clipboard.wasGivenBack(loan) { deselect() }
+            return .failed
+        }
         checksLeft -= 1
-        return checksLeft > 0 ? .waiting : .failed
+        return checksLeft > 0 ? .waiting : fail()
+    }
+
+    /// Nothing is going to be pasted.
+    private func fail() -> State {
+        if appears(tries: 1) { return .replaced }  // directly, but late
+        deselect()
+        return .failed
+    }
+
+    /// Moves the caret behind the paragraph, so that the next key does not replace it.
+    private func deselect() {
+        guard field.selectedText() == target.text, let now = field.currentText(), let range = target.locate(in: now) else { return }
+        _ = field.select(NSRange(location: NSMaxRange(range), length: 0))
     }
 
     private func finish(_ state: State) -> State {
@@ -85,10 +106,28 @@ public final class Replacement: @unchecked Sendable {
     private func appears(tries: Int) -> Bool {
         for attempt in 1...tries {
             guard let now = field.currentText() else { return false }  // each unanswered call takes a while, so look again later
-            if Self.landed(replacement, over: target.text, before: before, expected: expected, now: now) { return true }
+            if landed(now) { return true }
             if attempt < tries { pause(0.06) }
         }
         return false
+    }
+
+    private func landed(_ now: String) -> Bool {
+        guard let loan else { return Self.landed(replacement, over: target.text, before: before, expected: expected, now: now) }
+        // The user can also edit the paragraph into the suggestion. That is not the paste if nobody has read the clipboard.
+        guard clipboard.wasRead(loan) || !clipboard.isActive(loan) else { return false }
+        if Self.landed(replacement, over: target.text, before: before, expected: expected, now: now) { return true }
+        // Some apps change quotes and spaces when pasting.
+        let plain = Self.plain, before = plain(before), expected = plain(expected)
+        return before != expected && Self.landed(plain(replacement), over: plain(target.text), before: before, expected: expected, now: plain(now))
+    }
+
+    private static func plain(_ text: String) -> String {
+        var result = text
+        for (from, to) in [("[\u{2018}\u{2019}]", "'"), ("[\u{201C}\u{201D}]", "\""), ("[\u{A0}\u{202F}]", " ")] {
+            result = result.replacingOccurrences(of: from, with: to, options: .regularExpression)
+        }
+        return result
     }
 
     /// Whether the replacement is in the field, even if the user has typed elsewhere in it since.
