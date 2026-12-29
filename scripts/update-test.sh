@@ -171,6 +171,17 @@ installed() {  # version B after pressing Install Update
     codesign --verify --deep --strict "$app" || fail "the installed update has no valid signature"
 }
 still_works() { tell menu; [ "$(version)" = 0.91 ] && codesign --verify --deep --strict "$app" || fail "version A changed after $1"; }
+plain_requests() {  # nothing but the address, the version and what every request has
+    /usr/bin/python3 -I - "$dir/requests" <<'P' || fail "a request says more than it should"
+import json, sys
+allowed = {"Host", "User-Agent", "Accept", "Accept-Language", "Accept-Encoding", "Connection", "Cache-Control", "Pragma", "Priority"}
+for line in open(sys.argv[1]):
+    request = json.loads(line)
+    if "?" in request["request"] or set(request["headers"]) - allowed or request["headers"]["User-Agent"] != "Proofly/0.91 Sparkle/2.11.1":
+        sys.exit(line)
+print("     sent:", request["request"], request["headers"])
+P
+}
 part() { case " $PARTS " in *" $1 "*) ;; *) return 1 ;; esac; }
 
 # --- Consent
@@ -205,21 +216,21 @@ if part consent; then
     [ "$(requests .)" = 1 ] || fail "more requests after a check by hand"
     ok "a check by hand asks once and downloads nothing before the user agrees"
     tell "choose Check for Updates Automatically"
+    offers "[x] Check for Updates Automatically" || fail "the switch does not turn on: $answer"
+    quit; defaults delete "$id" SULastCheckTime; launch  # the last check was just now, and the next one is due a day later
     until_true 10 offers "Update Available" || fail "no check after switching it on: $answer"
     [ "$(requests appcast.xml)" = 2 ] || fail "switching it on made $(requests appcast.xml) requests in total"
+    quit; plain_requests
+    ok "the switch in the menu allows checks"
+    fresh; launch; quit; launch
+    press "Check Automatically"
+    until_true 10 offers "Update Available" || fail "no check after yes: $answer"
+    [ "$(requests appcast.xml)" = 1 ] && [ "$(requests Proofly.dmg)" = 0 ] || fail "wrong requests after yes: $(cat "$dir/requests")"
+    quit; plain_requests
     kill $sampler; wait $sampler 2>/dev/null || true
+    [ -s "$dir/connections" ] || fail "the test does not see connections"
     [ -z "$(grep -vF -- "->127.0.0.1:$port" "$dir/connections" || true)" ] || fail "other connections: $(sort -u "$dir/connections")"
-    /usr/bin/python3 -I - "$dir/requests" <<'P' || fail "a request says more than it should"
-import json, sys
-allowed = {"Host", "User-Agent", "Accept", "Accept-Language", "Accept-Encoding", "Connection", "Cache-Control", "Pragma", "Priority"}
-for line in open(sys.argv[1]):
-    request = json.loads(line)
-    if "?" in request["request"] or set(request["headers"]) - allowed or request["headers"]["User-Agent"] != "Proofly/0.91 Sparkle/2.11.1":
-        sys.exit(line)
-print("     sent:", request["request"], request["headers"])
-P
-    ok "the only connections go to the update server, without a system profile"
-    quit
+    ok "after yes it checks once, only at the update server and without a system profile"
 fi
 
 # --- Focus
