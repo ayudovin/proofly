@@ -203,11 +203,14 @@ plain_requests() {  # nothing but the address, the version and what every reques
     /usr/bin/python3 -I - "$dir/requests" <<'P' || fail "a request says more than it should"
 import json, sys
 allowed = {"Host", "User-Agent", "Accept", "Accept-Language", "Accept-Encoding", "Connection", "Cache-Control", "Pragma", "Priority"}
+names = set()
 for line in open(sys.argv[1]):
     request = json.loads(line)
     if "?" in request["request"] or set(request["headers"]) - allowed or request["headers"]["User-Agent"] != "Proofly/0.91 Sparkle/2.11.1":
         sys.exit(line)
+    names |= set(request["headers"])
 print("     sent:", request["request"], request["headers"])
+print("     headers in all requests:", ", ".join(sorted(names)))
 P
 }
 part() { case " $PARTS " in *" $1 "*) ;; *) return 1 ;; esac; }
@@ -278,7 +281,10 @@ if part consent; then
     launch; sleep 5
     offers "[ ] Check for Updates Automatically" || fail "a launch argument switches automatic checks on: $answer"
     [ "$(cat "$dir/requests")" = "" ] || fail "settings or launch arguments start a check: $(cat "$dir/requests")"
-    quit; arguments=; launch; sleep 3
+    quit; arguments=
+    # Sparkle counts the check that was not allowed, and the next one would be due a day later.
+    defaults delete "$id" SULastCheckTime || fail "Sparkle did not try to check, so this shows nothing"
+    launch; sleep 3
     [ "$(cat "$dir/requests")" = "" ] || fail "settings start a check: $(cat "$dir/requests")"
     ok "settings and launch arguments for Sparkle do not replace the question"
     press "Check Automatically"
