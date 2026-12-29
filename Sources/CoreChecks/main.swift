@@ -110,34 +110,53 @@ func attempt(_ folder: String, sha256: String = digest) async -> Error? {
     do { try await ModelDownloader.download(file, to: scratch.appending(path: folder)) { _ in }; return nil } catch { return error }
 }
 func saved(_ folder: String, _ name: String = "m.gguf") -> Data? { try? Data(contentsOf: scratch.appending(path: "\(folder)/\(name)")) }
+/// Downloads until the first half is on disk, then breaks the connection.
+/// URLSession drops bytes it has received but not handed over when a connection breaks, so an earlier cut can save less, or nothing.
+func attemptHalf(_ folder: String, stop: (Task<Error?, Never>) -> Void = { _ in server.cut() }) async -> Error? {
+    server.mode = .stall
+    let download = Task { await attempt(folder) }
+    let deadline = Date().addingTimeInterval(30)
+    while saved(folder, "m.gguf.part")?.count != model.count / 2, Date() < deadline { try? await Task.sleep(for: .milliseconds(10)) }
+    stop(download)
+    return await download.value
+}
 
 var problem = await attempt("a")
 check("downloads a file", problem == nil && saved("a") == model && saved("a", "m.gguf.part") == nil)
-server.mode = .cutShort
-problem = await attempt("b")
+problem = await attemptHalf("b")
 check("reports a cut connection", problem != nil && saved("b") == nil)
-let kept = saved("b", "m.gguf.part")?.count ?? 0
+check("keeps what it saved before the cut", saved("b", "m.gguf.part") == model.prefix(model.count / 2))
 server.mode = .ranges
 problem = await attempt("b")
-check("continues where it stopped", kept > 0 && kept < model.count && problem == nil && saved("b") == model
-    && server.requests.last!.lowercased().contains("range: bytes=\(kept)-"))
+check("continues where it stopped", problem == nil && saved("b") == model
+    && server.requests.last!.lowercased().contains("range: bytes=\(model.count / 2)-"))
+// Cut while data is still arriving, again and again: how much is saved differs, but it is never wrong.
 server.mode = .cutShort
-_ = await attempt("c")
+var exact = true
+for _ in 0..<10 {
+    let before = saved("g", "m.gguf.part")?.count ?? 0
+    problem = await attempt("g")
+    let after = saved("g", "m.gguf.part") ?? Data()
+    let request = server.requests.last!.lowercased()
+    exact = exact && problem != nil && after.count >= before && after == model.prefix(after.count)
+        && (before > 0 ? request.contains("range: bytes=\(before)-") : !request.contains("range:"))
+}
+server.mode = .ranges
+problem = await attempt("g")
+check("survives cuts at any moment", exact && problem == nil && saved("g") == model)
+_ = await attemptHalf("c")
 server.mode = .noRanges
 problem = await attempt("c")
-check("starts over if the server cannot continue", problem == nil && saved("c") == model)
+check("starts over if the server cannot continue", problem == nil && saved("c") == model
+    && server.requests.last!.lowercased().contains("range: bytes=\(model.count / 2)-"))
 server.mode = .ranges
 problem = await attempt("d", sha256: "00")
 check("removes a damaged file", problem as? DownloadError == .wrongChecksum && saved("d") == nil && saved("d", "m.gguf.part") == nil)
 server.mode = .missing
 problem = await attempt("e")
 check("reports a server error", problem as? DownloadError == .http(404))
-server.mode = .stall
-let stopped = Task { await attempt("f") }
-try await Task.sleep(for: .milliseconds(500))
-stopped.cancel()
-problem = await stopped.value
-check("can be cancelled and keeps its progress", problem is CancellationError && (saved("f", "m.gguf.part")?.count ?? 0) > 0)
+problem = await attemptHalf("f") { $0.cancel() }
+check("can be cancelled and keeps its progress", problem is CancellationError && saved("f", "m.gguf.part") == model.prefix(model.count / 2))
 try? FileManager.default.removeItem(at: scratch)
 
 checkOldSettings()
