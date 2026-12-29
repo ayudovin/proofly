@@ -35,6 +35,8 @@ if arguments.first == "--check" {
     dispatchMain()
 }
 
+if arguments.first == "--permission-check" { MainActor.assumeIsolated { PermissionCheck.run() } }
+
 MainActor.assumeIsolated {
     let app = NSApplication.shared
     let pasteCheck = arguments.first == "--paste-check"
