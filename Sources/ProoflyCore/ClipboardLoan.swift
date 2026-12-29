@@ -3,13 +3,18 @@ import AppKit
 /// Puts a suggestion on the clipboard for one paste and keeps what the user had there until it is given back.
 /// The saved contents stay in memory only. Everything written here is limited to this Mac and marked transient.
 public final class ClipboardLoan: @unchecked Sendable {
-    private typealias Item = [(type: NSPasteboard.PasteboardType, data: Data)]
+    fileprivate typealias Item = [(type: NSPasteboard.PasteboardType, data: Data)]
     private static let transient = NSPasteboard.PasteboardType("org.nspasteboard.TransientType")
 
     private let board: NSPasteboard
     private let lock = NSLock()
     private var loan: Loan?
 
+    /// What was on the clipboard, held in memory.
+    public struct Saved: @unchecked Sendable {
+        fileprivate let count: Int
+        fileprivate let items: [Item]
+    }
 
     private struct Loan {
         /// The pasteboard's change count after our write, so a later copy by anyone ends the loan.
@@ -41,17 +46,28 @@ public final class ClipboardLoan: @unchecked Sendable {
     /// Whether any app, which can also be a clipboard manager, has read the suggestion.
     public func wasRead(_ id: Int) -> Bool { lock.withLock { current?.id == id && current?.suggestion.wasRead == true } }
 
-    /// Returns nil, leaving the clipboard alone, if its contents cannot be saved in full or are already saved for another paste.
-    /// Call it from one queue only.
-    public func lend(_ text: String) -> Int? {
-        // Another app may take seconds to deliver its data, so save it without holding the lock that the main thread needs.
-        guard !isActive, let (count, saved) = snapshot() else { return nil }
-        return lock.withLock {
-            guard board.changeCount == count else { return nil }
+    /// Reads the clipboard before `lend`. Returns nil if its contents cannot be saved in full and in time, or are already saved for another paste.
+    public func save(within timeout: TimeInterval = 2) -> Saved? {
+        guard !isActive else { return nil }
+        // An app can offer data and not deliver it. macOS then blocks the reading thread for up to two minutes, so use one that nobody needs.
+        // It must not hold the lock either, which the main thread needs.
+        final class Result: @unchecked Sendable { var saved: Saved? }
+        let result = Result(), done = DispatchSemaphore(value: 0)
+        Thread.detachNewThread {
+            result.saved = self.snapshot()
+            done.signal()
+        }
+        return done.wait(timeout: .now() + timeout) == .success ? result.saved : nil
+    }
+
+    /// Returns nil, leaving the clipboard alone, if it has changed since it was saved.
+    public func lend(_ text: String, keeping saved: Saved) -> Int? {
+        lock.withLock {
+            guard current == nil, board.changeCount == saved.count else { return nil }
             let suggestion = Suggestion(text), item = NSPasteboardItem()
             item.setDataProvider(suggestion, forTypes: [.string])
             let written = write([item])
-            loan = Loan(id: board.changeCount, saved: saved, suggestion: suggestion)
+            loan = Loan(id: board.changeCount, saved: saved.items, suggestion: suggestion)
             guard written else { restore(); return nil }
             return board.changeCount
         }
@@ -94,7 +110,7 @@ public final class ClipboardLoan: @unchecked Sendable {
         }
     }
 
-    private func snapshot() -> (count: Int, saved: [Item])? {
+    private func snapshot() -> Saved? {
         if #available(macOS 15.4, *), board.accessBehavior == .alwaysDeny { return nil }
         let count = board.changeCount
         guard let items = board.pasteboardItems else { return nil }
@@ -108,7 +124,7 @@ public final class ClipboardLoan: @unchecked Sendable {
             }
             saved.append(copy)
         }
-        return (count, saved)
+        return Saved(count: count, items: saved)
     }
 
     private func write(_ items: [NSPasteboardItem]) -> Bool {

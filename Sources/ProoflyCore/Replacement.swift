@@ -43,7 +43,7 @@ public final class Replacement: @unchecked Sendable {
         self.pause = pause
     }
 
-    /// Takes up to about 1.3 seconds. If it returns `waiting`, call `check` from time to time.
+    /// Usually takes up to about 1.3 seconds, and 2 more if the clipboard cannot be read. If it returns `waiting`, call `check` from time to time.
     public func start() -> State {
         guard let text = field.currentText(), let range = target.locate(in: text), field.select(range) else { return .failed }
         before = text
@@ -60,9 +60,11 @@ public final class Replacement: @unchecked Sendable {
 
         // Some apps ignore the call above. Paste instead, but only over exactly the original text.
         func ready() -> Bool { field.selectedText() == target.text && field.isInFront }
-        guard field.select(range) else { return fail() }
+        // Saving the clipboard can take a while. The paragraph is not selected meanwhile, so that typing does not replace it.
+        deselect()
+        guard let saved = clipboard.save(), field.currentText() == before, field.select(range) else { return fail() }
         pause(0.06)
-        guard ready(), let loan = clipboard.lend(replacement) else { return fail() }
+        guard ready(), let loan = clipboard.lend(replacement, keeping: saved) else { return fail() }
         guard ready(), field.pressPaste() else {
             clipboard.giveBack(loan)  // nothing was sent, so nothing can paste it
             return fail()
