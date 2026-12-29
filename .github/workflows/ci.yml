@@ -7,11 +7,7 @@ permissions:
   contents: read
 jobs:
   build:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-15, macos-26]
-    runs-on: ${{ matrix.os }}
+    runs-on: macos-26
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
@@ -21,4 +17,20 @@ jobs:
       - run: ./scripts/settings-copy-test.sh
       - run: ./build.sh
       - run: ./scripts/release-signing-test.sh
+  # codesign finds certificates differently on each macOS, see scripts/private-keychain-home.sh. macOS 15 is the oldest we support.
+  signing-macos-15:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - run: ./scripts/release-signing-test.sh
+  update:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
       - run: ./scripts/update-test.sh
