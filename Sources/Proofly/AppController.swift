@@ -29,6 +29,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
         self.permission = permission
         setup = SetupState(permission: permission)
         super.init()
+        setup.openApps = { [weak self] in self?.openApps ?? [] }
         let own = ProcessInfo.processInfo.processIdentifier
         monitor.shouldWatch = { app in
             // Our own window works without the permission; everything else needs it.
@@ -287,7 +288,6 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
             menu.addItem(item)
         }
         add(enabled ? status : "Off", nil)
-        setup.refresh()
         if !setup.isComplete { add("Finish Setup…", #selector(showSetup)) }
         if clipboard.isActive { add("Restore Previous Clipboard", #selector(restoreClipboard)) }
         menu.addItem(.separator())
@@ -295,8 +295,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
         if let app = lastApp, let id = app.bundleIdentifier {
             add("Check in \(app.localizedName ?? id)", #selector(toggleApp), on: !Self.isSkipped(id))
             // Otherwise the item above looks on while nothing happens.
-            if setup.access == .chosenApps, !Self.isSkipped(id), !permission.covers(id) {
-                add("Allow in \(app.localizedName ?? id)…", #selector(showSetup))
+            if permission.access() == .chosenApps, !Self.isSkipped(id), !permission.covers(id) {
+                add("Allow in \(app.localizedName ?? id)…", #selector(allowLastApp))
             }
         }
         add("Launch at Login", #selector(toggleLogin), on: SMAppService.mainApp.status == .enabled)
@@ -327,7 +327,21 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
         } catch { NSAlert(error: error).runModal() }
     }
 
-    @objc private func showSetup() {
+    private var openApps: [AccessStatus.App] {
+        let own = ProcessInfo.processInfo.processIdentifier
+        let regular = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular && $0.processIdentifier != own }
+        return ([lastApp].compactMap { $0 } + regular).compactMap(statusApp).filter { !Self.isSkipped($0.id) }
+    }
+
+    private func statusApp(_ app: NSRunningApplication) -> AccessStatus.App? {
+        app.bundleIdentifier.map { AccessStatus.App(id: $0, name: app.localizedName ?? $0) }
+    }
+
+    @objc private func showSetup() { openSetup(for: nil) }
+    @objc private func allowLastApp() { openSetup(for: lastApp.flatMap(statusApp)) }
+
+    private func openSetup(for app: AccessStatus.App?) {
+        setup.wanted = app
         if setupWindow == nil {
             let view = SetupView(state: setup, tryIt: { [weak self] in self?.showTryWindow() }, close: { [weak self] in self?.setupWindow?.close() })
             let window = NSWindow(contentViewController: NSHostingController(rootView: view))
@@ -343,7 +357,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
         setupWindow?.makeKeyAndOrderFront(nil)
     }
 
-    func windowWillClose(_ notification: Notification) { setup.unwatch() }
+    func windowWillClose(_ notification: Notification) { setup.unwatch(); setup.wanted = nil }
 
     @objc func showTryWindow() {
         if tryWindow == nil {

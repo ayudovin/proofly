@@ -1,7 +1,7 @@
 import AppKit
 import ProoflyCore
 
-/// `Proofly --permission-check`: checks in which apps Proofly reads text, for each answer macOS can give.
+/// `Proofly --permission-check`: checks in which apps Proofly reads text and what the setup window knows, for each answer macOS can give.
 /// The answers and the apps are made up, so it needs no permission, contacts no app and shows no window.
 @MainActor
 enum PermissionCheck {
@@ -42,6 +42,18 @@ enum PermissionCheck {
         check("Proofly's own window needs no permission", controller(.denied).monitor.shouldWatch?(.current) == true)
         check("the menu offers to allow only an app that was left out", offersToAllow(.chosenApps, other) && !offersToAllow(.chosenApps, chosen)
             && !offersToAllow(.chosenApps, terminal) && !offersToAllow(.allApps, other) && !offersToAllow(.denied, other))
+        func status(_ access: TextAccess, last: String, wanted: String? = nil) -> AccessStatus {
+            let app = controller(access)
+            app.lastApp = OtherApp(last)
+            app.setup.wanted = wanted.map { AccessStatus.App(id: $0, name: "Wanted") }
+            app.setup.refresh()
+            return app.setup.status
+        }
+        check("the setup window is ready once an open app is allowed", status(.chosenApps, last: chosen) == .works(in: "Other App"))
+        check("the setup window is not ready if no open app is allowed", status(.chosenApps, last: other) == .unknown)
+        check("an app that is off in Proofly does not count as working", status(.chosenApps, last: terminal) == .unknown)
+        check("the setup window follows the app from the menu", status(.chosenApps, last: chosen, wanted: other) == .notYet(in: "Wanted")
+            && status(.chosenApps, last: other, wanted: chosen) == .works(in: "Wanted"))
         PasteCheck.board.releaseGlobally()
         print(failures == 0 ? "All checks passed" : "\(failures) failed")
         exit(failures == 0 ? 0 : 1)

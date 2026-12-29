@@ -8,9 +8,13 @@ final class SetupState: ObservableObject {
     enum Model: Equatable { case missing, downloading(Int64), verifying, ready, failed(String) }
 
     @Published var model: Model
-    @Published var access: TextAccess
+    @Published var status: AccessStatus
     @Published var askedForAccess = false
     var modelReady: () -> Void = {}
+    /// The app whose menu item opened the window.
+    var wanted: AccessStatus.App?
+    /// Open apps in which Proofly is on, the most recent one first.
+    var openApps: () -> [AccessStatus.App] = { [] }
 
     private var download: Task<Void, Never>?
     private var timer: Timer?
@@ -18,14 +22,16 @@ final class SetupState: ObservableObject {
     let page: PermissionPage
     private let permission: TextPermission
 
-    init(model: Model? = nil, access: TextAccess? = nil, page: PermissionPage = .current, permission: TextPermission = .system) {
+    init(model: Model? = nil, status: AccessStatus? = nil, page: PermissionPage = .current, permission: TextPermission = .system) {
         self.model = model ?? (Engine.hasModel ? .ready : .missing)
-        self.access = access ?? permission.access()
+        self.status = status ?? AccessStatus(permission.access(), wanted: nil, open: [], isChosen: permission.isChosen)
         self.page = page
         self.permission = permission
     }
 
-    var isComplete: Bool { model == .ready && access != .denied }
+    /// Whether the user did both steps. Proofly may still not know an app that works, which is no reason to open the window at every launch.
+    var isComplete: Bool { model == .ready && permission.access() != .denied }
+    var isReady: Bool { model == .ready && status.isReady }
 
     /// macOS sends no notification when the user allows access, so check while the window is open.
     func watch() {
@@ -37,8 +43,8 @@ final class SetupState: ObservableObject {
     func unwatch() { timer?.invalidate(); timer = nil }
 
     func refresh() {
-        let now = permission.access()
-        if now != access { access = now }
+        let now = AccessStatus(permission.access(), wanted: wanted, open: openApps(), isChosen: permission.isChosen)
+        if now != status { status = now }
     }
 
     func startDownload() {
@@ -70,9 +76,9 @@ final class SetupState: ObservableObject {
     }
 
     func allowAccess() {
-        // Adds Proofly to the list, then opens the list or, where its address is unknown, the page above it.
+        // Adds Proofly to the list, then opens the list.
         AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
-        NSWorkspace.shared.open(page.url)
+        NSWorkspace.shared.open(PermissionPage.url)
         askedForAccess = true
     }
 }
@@ -87,27 +93,25 @@ struct SetupView: View {
             HStack(spacing: 14) {
                 Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 60, height: 60).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(state.isComplete ? "Proofly is ready" : "Set up Proofly").font(.title2.bold())
-                    Text(subtitle)
+                    Text(heading.title).font(.title2.bold())
+                    Text(heading.subtitle)
                         .foregroundStyle(.secondary)
                 }
             }
             step(1, "Download the language model", done: state.model == .ready) { modelDetails }
-            step(2, "Allow access to text in other apps", done: state.access != .denied) { accessDetails }
+            step(2, "Allow access to text in other apps", done: state.status.isReady) { accessDetails }
             HStack {
                 Spacer()
                 Button("Try It Out", action: tryIt).disabled(state.model != .ready)
-                Button(state.isComplete ? "Done" : "Later", action: close).keyboardShortcut(.defaultAction)
+                Button(state.isReady ? "Done" : "Later", action: close).keyboardShortcut(.defaultAction)
             }
         }
         .padding(24)
         .frame(width: 480)
     }
 
-    private var subtitle: String {
-        guard state.isComplete else { return "Two steps, and your text never leaves this Mac." }
-        return "Type in English in \(state.access == .chosenApps ? "an app you chose" : "any app") and pause for a second."
-    }
+    /// Without the model, both steps are still the news.
+    private var heading: AccessStatus { state.model == .ready ? state.status : .denied }
 
     @ViewBuilder private var modelDetails: some View {
         let total = size(state.file.size)
@@ -134,14 +138,10 @@ struct SetupView: View {
     }
 
     @ViewBuilder private var accessDetails: some View {
-        switch state.access {
-        case .allApps:
-            note("Allowed.")
-        case .chosenApps:
-            note("Allowed in the apps you chose. Proofly stays quiet everywhere else.")
-            note("To add an app, click ⓘ next to Proofly in Privacy & Security → \(state.page.name). Set the app to Always.")
-            Button("Open System Settings") { NSWorkspace.shared.open(state.page.url) }
-        case .denied:
+        let details = state.status.details
+        ForEach(details, id: \.self) { note($0).fixedSize(horizontal: false, vertical: true) }
+        if details.count > 1 { Button("Open System Settings") { NSWorkspace.shared.open(PermissionPage.url) } }
+        if state.status == .denied {
             let steps = state.page.steps
             if steps.count == 1 {
                 note("Proofly reads the paragraph you are typing and replaces it when you accept a suggestion. \(steps[0])")
@@ -185,14 +185,16 @@ enum SetupSnapshots {
     static func run(to folder: String) {
         let half = ModelFile.standard.size / 2
         let states: [(String, SetupState)] = [
-            ("1-start", SetupState(model: .missing, access: .denied, page: .deviceControl)),
-            ("2-downloading", SetupState(model: .downloading(half), access: .denied, page: .deviceControl)),
-            ("3-failed", SetupState(model: .failed(DownloadError.incomplete.localizedDescription), access: .allApps)),
-            ("4-ready", SetupState(model: .ready, access: .allApps)),
-            ("5-macos-26", SetupState(model: .missing, access: .denied, page: .accessibility)),
-            ("6-macos-27.3", SetupState(model: .ready, access: .denied, page: .protectionOverride)),
-            ("7-macos-27.3-asked", SetupState(model: .ready, access: .denied, page: .protectionOverride)),
-            ("8-macos-27.3-chosen-apps", SetupState(model: .ready, access: .chosenApps, page: .protectionOverride)),
+            ("1-start", SetupState(model: .missing, status: .denied, page: .deviceControl)),
+            ("2-downloading", SetupState(model: .downloading(half), status: .denied, page: .deviceControl)),
+            ("3-failed", SetupState(model: .failed(DownloadError.incomplete.localizedDescription), status: .allApps)),
+            ("4-ready", SetupState(model: .ready, status: .allApps)),
+            ("5-macos-26", SetupState(model: .missing, status: .denied, page: .accessibility)),
+            ("6-macos-27.3", SetupState(model: .ready, status: .denied, page: .protectionOverride)),
+            ("7-macos-27.3-asked", SetupState(model: .ready, status: .denied, page: .protectionOverride)),
+            ("8-macos-27.3-works", SetupState(model: .ready, status: .works(in: "Notes"), page: .protectionOverride)),
+            ("9-macos-27.3-not-yet", SetupState(model: .ready, status: .notYet(in: "TextEdit"), page: .protectionOverride)),
+            ("10-macos-27.3-unknown", SetupState(model: .ready, status: .unknown, page: .protectionOverride)),
         ]
         for index in [1, 6] { states[index].1.askedForAccess = true }
         for (name, state) in states {

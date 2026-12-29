@@ -31,19 +31,22 @@ On first launch, Proofly helps you with the two remaining steps:
    | --- | --- | --- |
    | 15 and 26 | Accessibility | Turn on Proofly |
    | 27.0 to 27.2 | Device Control and Data Access | Turn on Proofly |
-   | 27.3 and later | System & App Protection Override | Click +, choose Proofly under Recently Requested or with Choose App…, then pick one of the two ways below |
+   | 27.3 and later | System & App Protection Override | Click + and select Proofly, then pick one of the two ways below |
 
-On macOS 27.3 and later, you decide how much Proofly may do:
+If + shows a menu, look for Proofly under **Recently Requested** first, then click **Choose App…**.
+macOS 27.3 and later then ask how much Proofly may do:
 
 <img src="docs/setup-27.3.png" width="480" alt="Proofly setup window on macOS 27.3: add Proofly to System &amp; App Protection Override, then choose apps">
 
-- **Choose Apps:** Proofly works only in the apps you add, and stays quiet in all others. Set each app to **Always**;
-  with **Ask First**, Proofly stays quiet there too. You can add apps later with ⓘ next to Proofly.
-- **Override System Protections:** Proofly works in every app. macOS warns that it can then control your Mac and read all your data.
+- **Choose Apps** is the normal way. Proofly works only in the apps you add, and stays quiet in all others. Leave each app on **Always**:
+  with **Ask First**, Proofly stays quiet there too. To add apps later, click ⓘ next to Proofly.
+- **Override System Protections** makes Proofly work in every app. macOS first warns that it "will not be able to protect your data" from Proofly.
+  You have to confirm five points, from reading all your data to monitoring everything you type.
   Proofly uses this only to read and replace the text you are typing.
 
-If you allowed Proofly before updating to 27.3, you do not need to do anything. The labels are taken from macOS 27.3.1,
-but the steps have not been tried with Proofly there yet. The **Accessibility** list in 27.3 is only for apps such as screen readers.
+macOS does not tell Proofly which apps you chose. If the setup window says "Check the apps you chose", open one of them.
+The separate **Accessibility** list in 27.3 is only for apps such as screen readers.
+If you allowed Proofly before updating to 27.3, you should not need to do anything. This has not been tested yet.
 
 There is no ready-made download yet, because that needs an Apple Developer certificate.
 
@@ -129,7 +132,7 @@ To avoid this, build with your own certificate: `SIGN_IDENTITY="Apple Developmen
 swift run CoreChecks                                              # logic, clipboard and download checks, no model needed
 build/Proofly.app/Contents/MacOS/Proofly --check "I has a apple"   # try the model on some text
 build/Proofly.app/Contents/MacOS/Proofly --e2e                     # type, suggest and replace in Proofly's own window
-swift run Proofly --permission-check                              # in which apps Proofly reads text, with made-up answers from macOS
+swift run Proofly --permission-check                              # where Proofly reads text and what setup says, with made-up answers from macOS
 build/Proofly.app/Contents/MacOS/Proofly --paste-check             # replace in a window that pastes late or never; uses a private clipboard
 ```
 
