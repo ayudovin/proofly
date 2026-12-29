@@ -12,6 +12,7 @@ enum TestDriver {
     static func start(_ controller: AppController) {
         // Started from a terminal with the permission, a test copy would have it too.
         if AXIsProcessTrusted() { log("STOP this copy has the Accessibility permission"); exit(3) }
+        _ = last  // a command from before this start is not for this copy, and Swift reads the file only at the first use
         log("start pid=\(ProcessInfo.processInfo.processIdentifier) old-servers=[\(servers())]")
         NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: nil) { _ in
             MainActor.assumeIsolated { log("took-focus") }
