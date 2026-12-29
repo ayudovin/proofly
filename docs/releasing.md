@@ -1,0 +1,108 @@
+# Releasing
+
+macOS ties the permission to read text in other apps to an app's signature. Every release is therefore signed with the same
+self-signed certificate, so an update keeps the permission. Apple has not checked this certificate, and macOS lists it as not trusted.
+That is expected: do not add it to the trusted certificates.
+
+## Create the keys, once
+
+```sh
+./scripts/release-keys.sh create-certificate ~/proofly-certificate
+./scripts/release-keys.sh create-update-key ~/proofly-update-key
+```
+
+The first makes the signing certificate, the second the key that signs updates (Sparkle). Each asks for a new password; use a
+different one for each. Each new folder gets:
+
+- a backup, `proofly-certificate.backup` or `proofly-update-key.backup`: the private key, encrypted with that password (AES-256,
+  PBKDF2 with 600,000 rounds). It is encrypted but not authenticated: nothing in the file proves that nobody changed it.
+- `public.txt`: the certificate's fingerprint or the public update key. These are not secret.
+
+Then:
+
+1. Copy each backup to at least two other places, and keep one copy offline. Keep the passwords somewhere else, in a password
+   manager. **There is no other copy.**
+2. Put the fingerprint into `release-certificate.env` as `CERTIFICATE_SHA1=…` and commit it. A release is signed only with this certificate.
+3. Test both backups by restoring them, as below, and compare the output with `public.txt`.
+
+The certificate lasts about 20 years. Signed apps keep working after that, but new releases need a new certificate, which costs
+every user one new permission grant.
+
+## Restore the keys
+
+```sh
+./scripts/release-keys.sh restore ~/proofly-certificate/proofly-certificate.backup ~/proofly-release.keychain-db
+```
+
+This puts the certificate into a keychain file of its own. Compare the fingerprint it prints with `release-certificate.env`.
+The keychain has a random password that is never shown. It locks after 30 minutes without use or when the Mac sleeps, and then nothing
+can open it: delete the file and restore it again. The key in it cannot be exported.
+**While it is unlocked, the file is as sensitive as the backup with its password.** Delete it right after the release.
+
+`release-keys.sh update-key <update key backup>` writes the update key to a pipe, for Sparkle's `sign_update --ed-key-file -`. It
+refuses to show it in a terminal.
+
+Neither needs the backup of the other key. If the script is ever lost, this opens a backup and shows the private key:
+`openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -md sha256 -in <backup>`
+
+## Build a release
+
+Raise `VERSION` and `BUILD` in `version.env` and commit. Then, before adding the new tag:
+
+```sh
+RELEASE_KEYCHAIN=~/proofly-release.keychain-db ./build.sh --release
+```
+
+The result is `build/release/Proofly.app`. An ordinary `./build.sh` still writes `build/Proofly.app`, and neither touches the other.
+
+A release is built in a new temporary folder that gets only the files of the last commit. The llama.cpp archive is checked and
+unpacked again each time. The build stops, and removes any earlier `build/release`, if:
+
+- `VERSION` or `BUILD` is not higher than in every release so far, that is, in every `v*` tag on `origin`;
+- `origin` cannot be reached, or does not answer within a minute;
+- there are changed or new files that are not committed;
+- `release-certificate.env` names no certificate, or the keychain does not have exactly that one. It never falls back to an ad-hoc
+  signature, and ignores `SIGN_IDENTITY`.
+
+If macOS asks for the password of the keychain, it has locked. Cancel, and restore it again.
+
+All programs run with the hardened runtime. Only `llama-server` may load libraries from other developers
+(`com.apple.security.cs.disable-library-validation`), because a self-signed certificate has no Apple team that would link it to
+its own libraries. macOS therefore does not check who signed the libraries it loads.
+
+## If a key is stolen or lost
+
+A new key comes from the same commands, with a new folder. The other key can stay.
+
+**Update key stolen.** Whoever can also serve an update feed, for example through the GitHub account, can install any program on the
+Macs of users. Secure the GitHub account first. Then publish an update that is signed with the old key and contains a new public key.
+
+**Certificate stolen.** The thief can build an app that macOS takes for Proofly, but cannot send it out as an update. A self-signed
+certificate cannot be revoked, so macOS keeps accepting that app. Move to a new certificate with an update. Users then remove the old
+Proofly from the permission list and allow the new one. Macs that keep the old entry stay exposed.
+
+**Both stolen.** An update cannot repair this.
+
+1. Stop releases and take down the downloads.
+2. Warn users through a channel that does not depend on the update key.
+3. Users stop updating, remove Proofly from the permission list and delete it.
+4. Make new keys and publish a new build. Users download it by hand and allow it again.
+
+**Update key lost.** Installed copies cannot update any more. Users download the next version by hand.
+
+**Certificate lost.** An update with a new certificate works, but users must allow Proofly again.
+
+## Keychain settings of this Mac
+
+The scripts never change the default keychain, the keychain search list or the trust settings. On macOS 15 and 26, `codesign` finds
+a certificate only if its keychain is in a search list. The scripts therefore write a list with only that keychain into a temporary
+home folder, and use this folder for the calls that need it. They stop if macOS does not use it, or if the real settings change meanwhile.
+
+## What stays exposed
+
+The scripts never print the private keys or the password, pass them as arguments, or write them unencrypted to disk. What remains:
+
+- While a script runs, they are in the memory of its shell and of `openssl`, `swift` or `security`. Programs with administrator rights could read them there.
+- While restoring, the certificate's key is for a moment in a temporary file with older encryption (3DES), because macOS does not
+  import AES there. Its password is random, used once and never saved.
+- While the keychain is unlocked, programs running as you can ask `codesign` to sign with the certificate.

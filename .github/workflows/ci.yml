@@ -10,8 +10,21 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - run: swift run CoreChecks
       - run: swift run Proofly --permission-check
       - run: ./scripts/check-build-number-test.sh
+      - run: ./scripts/settings-copy-test.sh
       - run: ./build.sh
+      - run: ./scripts/release-signing-test.sh
+  # codesign finds certificates differently on each macOS, see scripts/private-keychain-home.sh. macOS 15 is the oldest we support.
+  signing-macos-15:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: ./scripts/release-signing-test.sh
