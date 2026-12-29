@@ -80,7 +80,7 @@ read -r id port < "$work/id"
 
 app=$dir/Applications/Proofly.app
 mine() { pgrep -f "^$dir/Applications/Proofly.app/$1" || true; }
-others() { pgrep -fl "/Contents/MacOS/Proofly" | grep -vF "$dir" || true; }
+others() { ps -axo pid=,comm= | grep '/Contents/MacOS/Proofly$' | grep -vF "$dir" || true; }
 idle() { echo $(($(ioreg -c IOHIDSystem -d 4 -r | sed -n 's/.*"HIDIdleTime" = \([0-9]*\)$/\1/p' | head -1) / 1000000000)); }
 server= watcher=
 forget() {  # settings and caches of the test ID only
