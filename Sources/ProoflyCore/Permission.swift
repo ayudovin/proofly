@@ -33,20 +33,20 @@ public enum PermissionPage: CaseIterable, Sendable {
         return URL(string: self == .protectionOverride ? privacy : privacy + "?Privacy_Accessibility")!
     }
 
-    /// What to do in System Settings, in order.
+    /// What to do in System Settings, in order. The labels are those of macOS 27.3.1, which differ from Apple's support article.
     public var steps: [String] {
         guard self == .protectionOverride else { return ["Turn on Proofly in Privacy & Security → \(name)."] }
         return [
             "In Privacy & Security, open \(name). The Accessibility list there is only for apps such as screen readers.",
-            "Click + under the list and choose Proofly.",
-            "Click Choose Apps, add the apps you write in and set each one to At Any Time. With Ask First, Proofly stays quiet.",
+            "Click + under the list. Choose Proofly under Recently Requested, or click Choose App… and select it.",
+            "Click Choose Apps, add the apps you write in and set each one to Always. With Ask First, Proofly stays quiet.",
         ]
     }
 
     /// What else the user can choose, and what it means. Nil if there is only a switch.
     public var alternative: String? {
         guard self == .protectionOverride else { return nil }
-        return "To use Proofly in every app, override system protections instead. macOS will warn that Proofly can then control your Mac "
+        return "To use Proofly in every app, click Override System Protections instead. macOS will warn that Proofly can then control your Mac "
             + "and read all your data. Proofly uses this only to read and replace the text you are typing."
     }
 }

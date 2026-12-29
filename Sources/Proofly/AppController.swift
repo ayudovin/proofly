@@ -10,6 +10,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
     let popup = Popup()
     let hotKeys = HotKeys()
     let clipboard: ClipboardLoan
+    private let permission: TextPermission
     private var statusItem: NSStatusItem?
     private var work: Task<Void, Never>?
     private var current: (field: FocusedField, target: TextTarget)?
@@ -17,15 +18,22 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
     private var dismissed: Set<String> = []
     private var cache: [String: (fix: String?, improved: String?)] = [:]
     private var status = "Starting the model…"
-    private var lastApp: NSRunningApplication?
+    var lastApp: NSRunningApplication?
     private var tryWindow: NSWindow?
-    let setup = SetupState()
+    let setup: SetupState
     private var setupWindow: NSWindow?
     private(set) var tryText: NSTextView?
 
-    init(clipboard: ClipboardLoan = ClipboardLoan()) {
+    init(clipboard: ClipboardLoan = ClipboardLoan(), permission: TextPermission = .system) {
         self.clipboard = clipboard
+        self.permission = permission
+        setup = SetupState(permission: permission)
         super.init()
+        let own = ProcessInfo.processInfo.processIdentifier
+        monitor.shouldWatch = { app in
+            // Our own window works without the permission; everything else needs it.
+            app.processIdentifier == own || (!AppController.isSkipped(app.bundleIdentifier) && permission.covers(app.bundleIdentifier))
+        }
     }
 
     private var enabled: Bool {
@@ -49,11 +57,6 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
                 case .dismiss: self?.dismiss()
                 }
             }
-        }
-        let own = ProcessInfo.processInfo.processIdentifier
-        monitor.shouldWatch = { app in
-            // Our own window works without the permission; everything else needs it.
-            app.processIdentifier == own || (!AppController.isSkipped(app.bundleIdentifier) && TextAccess.covers(app.bundleIdentifier))
         }
         monitor.onChange = { [weak self] in MainActor.assumeIsolated { self?.reset() } }
         monitor.onPause = { [weak self] field, target in MainActor.assumeIsolated { self?.check(field, target) } }
@@ -292,7 +295,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
         if let app = lastApp, let id = app.bundleIdentifier {
             add("Check in \(app.localizedName ?? id)", #selector(toggleApp), on: !Self.isSkipped(id))
             // Otherwise the item above looks on while nothing happens.
-            if setup.access == .chosenApps, !Self.isSkipped(id), !TextAccess.covers(id) {
+            if setup.access == .chosenApps, !Self.isSkipped(id), !permission.covers(id) {
                 add("Allow in \(app.localizedName ?? id)…", #selector(showSetup))
             }
         }

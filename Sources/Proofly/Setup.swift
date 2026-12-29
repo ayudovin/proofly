@@ -16,11 +16,13 @@ final class SetupState: ObservableObject {
     private var timer: Timer?
     let file = ModelFile.standard
     let page: PermissionPage
+    private let permission: TextPermission
 
-    init(model: Model? = nil, access: TextAccess? = nil, page: PermissionPage = .current) {
+    init(model: Model? = nil, access: TextAccess? = nil, page: PermissionPage = .current, permission: TextPermission = .system) {
         self.model = model ?? (Engine.hasModel ? .ready : .missing)
-        self.access = access ?? .current
+        self.access = access ?? permission.access()
         self.page = page
+        self.permission = permission
     }
 
     var isComplete: Bool { model == .ready && access != .denied }
@@ -35,7 +37,7 @@ final class SetupState: ObservableObject {
     func unwatch() { timer?.invalidate(); timer = nil }
 
     func refresh() {
-        let now = TextAccess.current
+        let now = permission.access()
         if now != access { access = now }
     }
 
@@ -137,7 +139,7 @@ struct SetupView: View {
             note("Allowed.")
         case .chosenApps:
             note("Allowed in the apps you chose. Proofly stays quiet everywhere else.")
-            note("To add an app, click ⓘ next to Proofly in Privacy & Security → \(state.page.name). Set the app to At Any Time.")
+            note("To add an app, click ⓘ next to Proofly in Privacy & Security → \(state.page.name). Set the app to Always.")
             Button("Open System Settings") { NSWorkspace.shared.open(state.page.url) }
         case .denied:
             let steps = state.page.steps

@@ -12,6 +12,11 @@ func checkPermission() {
     check("only 27.3 explains choosing apps", page(27, 3).steps.contains { $0.contains("Choose Apps") } && page(27, 3).alternative != nil
         && page(27, 2).steps.count == 1 && page(27, 2).alternative == nil)
 
+    // Localizable.loctable of SecurityPrivacyExtension.appex, macOS 27.3.1.
+    let text = (page(27, 3).steps + [page(27, 3).alternative ?? ""]).joined(separator: "\n")
+    check("27.3 uses the words on the buttons", ["Recently Requested", "Choose App…", "Choose Apps", "Always", "Ask First", "Override System Protections"]
+        .allSatisfy(text.contains) && !text.contains("At Any Time"))
+
     check("without permission nothing is read", TextAccess(trusted: false, allApps: nil) == .denied && TextAccess(trusted: false, allApps: false) == .denied)
     check("older versions allow every app", TextAccess(trusted: true, allApps: nil) == .allApps)
     check("27.3 tells every app from chosen apps", TextAccess(trusted: true, allApps: true) == .allApps && TextAccess(trusted: true, allApps: false) == .chosenApps)
