@@ -12,5 +12,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: swift run CoreChecks
+      - run: swift run Proofly --permission-check
       - run: ./scripts/check-build-number-test.sh
       - run: ./build.sh
