@@ -158,6 +158,7 @@ launch() {
     local before; before=$(starts "${1:-0.91}")
     open -n -g "$app"
     until_true 15 started "${1:-0.91}" "$before" || fail "the copy did not start"
+    sed -n 's/.* start pid=\([0-9]*\) .*/\1/p' "$dir/app.log" | tail -1 >> "$dir/pids"
 }
 version() { defaults read "$app/Contents/Info" CFBundleShortVersionString; }
 quit() { tell quit; until_true 10 gone || fail "the copy did not quit"; }
@@ -171,6 +172,11 @@ installed() {  # version B after pressing Install Update
     codesign --verify --deep --strict "$app" || fail "the installed update has no valid signature"
 }
 still_works() { tell menu; [ "$(version)" = 0.91 ] && codesign --verify --deep --strict "$app" || fail "version A changed after $1"; }
+connections() {  # port and network interface of every connection that the copies made since $began, from the log of macOS
+    sleep 2  # until the log has them
+    /usr/bin/log show --style compact --start "$began" --predicate 'process == "Proofly" AND subsystem == "com.apple.network" AND eventMessage CONTAINS "event: path:satisfied"' |
+        grep -F "$(sed 's/.*/Proofly[&:/' "$dir/pids")" | sed -E 's/.*\[C[0-9.]+ [^ ]*(:[0-9]+) .*interface: ([a-z0-9]+).*/\1 \2/' || true
+}
 plain_requests() {  # nothing but the address, the version and what every request has
     /usr/bin/python3 -I - "$dir/requests" <<'P' || fail "a request says more than it should"
 import json, sys
@@ -188,9 +194,7 @@ part() { case " $PARTS " in *" $1 "*) ;; *) return 1 ;; esac; }
 
 if part consent; then
     fresh
-    # Every connection of the copy, whoever it talks to.
-    (while sleep 0.2; do for pid in $(mine ''); do lsof -nP -a -i -p "$pid" -Fn 2>/dev/null | grep '^n.*->' || true; done; done > "$dir/connections") &
-    sampler=$!
+    began=$(date '+%Y-%m-%d %H:%M:%S')
     launch; sleep 6
     offers "[ ] Check for Updates Automatically" || fail "the switch is not off at first: $answer"
     [ "$(cat "$dir/requests")" = "" ] || fail "a request at the first launch"
@@ -205,7 +209,7 @@ if part consent; then
     if shows "Check for updates automatically?"; then fail "Sparkle asks again"; fi
     offers "[ ] Check for Updates Automatically" || fail "the switch is on after no"
     [ "$(cat "$dir/requests")" = "" ] || fail "a request after no"
-    [ ! -s "$dir/connections" ] || fail "a connection without consent: $(sort -u "$dir/connections")"
+    [ -z "$(connections)" ] || fail "a connection without consent: $(connections)"
     ok "after no, no request by itself, also after a restart, and no other connection"
     tell "choose Check for Updates…"
     until_true 10 shows "Install Update" || fail "a check by hand finds nothing: $answer"
@@ -227,9 +231,8 @@ if part consent; then
     until_true 10 offers "Update Available" || fail "no check after yes: $answer"
     [ "$(requests appcast.xml)" = 1 ] && [ "$(requests Proofly.dmg)" = 0 ] || fail "wrong requests after yes: $(cat "$dir/requests")"
     quit; plain_requests
-    kill $sampler; wait $sampler 2>/dev/null || true
-    [ -s "$dir/connections" ] || fail "the test does not see connections"
-    [ -z "$(grep -vF -- "->127.0.0.1:$port" "$dir/connections" || true)" ] || fail "other connections: $(sort -u "$dir/connections")"
+    # The three requests, and nothing else. This also shows that the test sees connections.
+    [ "$(connections)" = "$(printf ":$port lo0\n:$port lo0\n:$port lo0")" ] || fail "other connections than three to the update server: $(connections)"
     ok "after yes it checks once, only at the update server and without a system profile"
 fi
 
