@@ -54,7 +54,7 @@ if [ ! -f "$work/id" ]; then
     printf '%s\n' "$password" "$password" | "$keys" create-certificate "$work/keys" > /dev/null
     printf '%s\n' "$password" "$password" | "$keys" create-update-key "$work/update" > /dev/null
     printf '%s\n' "$password" | "$keys" restore "$work/keys/proofly-certificate.backup" "$work/release.keychain-db" > /dev/null
-    export RELEASE_KEYCHAIN=$work/release.keychain-db
+    export RELEASE_KEYCHAIN=$work/release.keychain-db KEEP_UNLOCKED=1  # for two builds. The file is deleted below.
     certificate=$(sed -n 's/^Certificate SHA-1: *//p' "$work/keys/public.txt")
     change "$work/repo/release-certificate.env" "s/^CERTIFICATE_SHA1=.*/CERTIFICATE_SHA1=$certificate/" "=$certificate"
     feed=http://127.0.0.1:$port/appcast.xml

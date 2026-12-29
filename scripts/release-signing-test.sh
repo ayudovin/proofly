@@ -37,6 +37,15 @@ commit() { git -C "$repo" add -A; git -C "$repo" -c user.name=test -c user.email
 version() { printf 'VERSION=%s\nBUILD=%s\n' "$1" "$2" > "$repo/version.env"; commit; }
 expect_certificate() { printf 'CERTIFICATE_SHA1=%s\n' "$1" > "$repo/release-certificate.env"; commit; }
 release() { local keychain=$1; shift; RELEASE_KEYCHAIN=$keychain "$repo/build.sh" --release "$@"; }
+use_path() { sed "s|PATH=/usr/bin:|PATH=$1/usr/bin:|" build.sh > "$repo/build.sh"; commit; }  # a release has a fixed PATH
+# Asks for no password, unlike most commands of `security`.
+is_locked() { swift -suppress-warnings - "$1" <<'S'
+import Security
+var keychain: SecKeychain?, status: SecKeychainStatus = 0
+guard SecKeychainOpen(CommandLine.arguments[1], &keychain) == 0, SecKeychainGetStatus(keychain, &status) == 0 else { exit(2) }
+exit(status & 1 == 0 ? 0 : 1)
+S
+}
 app=$repo/build/release/Proofly.app
 # A throwaway key for this copy, where the real one is in the repository
 use_update_key() { sed -i '' "s|^UPDATE_PUBLIC_KEY=.*|UPDATE_PUBLIC_KEY=$1|" "$repo/update.env"; commit; }
@@ -52,6 +61,9 @@ stops "already exists" "an existing certificate is not replaced" "$keys" create-
 stops "already exists" "an existing update key is not replaced" "$keys" create-update-key "$dir/update" < <(printf '%s\n' "$password" "$password")
 [ "$sum" = "$(shasum "$backup" "$update_backup")" ] || fail "a backup changed"
 stops "inside a Git repository" "keys are not saved in a repository" "$keys" create-certificate "$repo/scripts/keys" < <(printf '%s\n' "$password" "$password")
+ln -s "$repo/scripts" "$dir/link"  # link/.. is the repository, not the folder of the link
+stops "inside a Git repository" "a certificate is not saved there through a link" "$keys" create-certificate "$dir/link/../new" < <(printf '%s\n' "$password" "$password")
+stops "inside a Git repository" "an update key is not saved there through a link" "$keys" create-update-key "$dir/link/../new" < <(printf '%s\n' "$password" "$password")
 stops "at least 20" "short passwords are refused" "$keys" create-certificate "$dir/short" < <(printf 'short\nshort\n')
 stops "different" "two different passwords are refused" "$keys" create-update-key "$dir/typo" < <(printf '%s\n' "$password" "$password.")
 [ ! -e "$dir/short" ] && [ ! -e "$dir/typo" ] || fail "a refused password left files"
@@ -71,6 +83,7 @@ stops "not a backup of the certificate" "the backups are not mixed up" "$keys" r
 [ ! -e "$dir/wrong.keychain-db" ] || fail "a refused backup left a keychain"
 stops "already exists" "an existing keychain is not replaced" "$keys" restore "$backup" "$dir/one.keychain-db" < <(printf '%s\n' "$password")
 stops "inside a Git repository" "a keychain is not restored into a repository" "$keys" restore "$backup" "$repo/scripts/one.keychain-db" < <(printf '%s\n' "$password")
+stops "inside a Git repository" "nor through a link" "$keys" restore "$backup" "$dir/link/../new.keychain-db" < <(printf '%s\n' "$password")
 for name in one.keychain one.keychain-db one.backup one.p12; do git -C "$repo" check-ignore -q "$name" || fail "Git does not ignore $name"; done
 ok "Git ignores keychains and backups"
 case "$output" in *"$password"*|*"$update_password"*|*"$update_key"*|*"PRIVATE KEY"*) fail "a secret was printed" ;; esac
@@ -101,6 +114,13 @@ git -C "$repo" checkout -q Sources
 echo "// new" > "$repo/Sources/Proofly/Extra.swift"
 stops "only from committed files" "a release with an extra file stops" release "$dir/one.keychain-db"
 rm "$repo/Sources/Proofly/Extra.swift"
+for flag in assume-unchanged skip-worktree; do
+    git -C "$repo" update-index --$flag version.env
+    printf 'VERSION=0.9\nBUILD=9\n' > "$repo/version.env"
+    stops "told to ignore changes" "a release with a file marked $flag stops" release "$dir/one.keychain-db"
+    git -C "$repo" update-index --no-$flag version.env
+    git -C "$repo" checkout -q version.env
+done
 
 stops "needs the public update key" "a release without the update key stops" release "$dir/one.keychain-db"
 use_update_key c2hvcnQ=
@@ -111,20 +131,25 @@ UPDATE_PUBLIC_KEY=$update_key stops "is not the key in update.env" "a release wi
 if refused=$(UPDATE_PUBLIC_KEY=$update_key release "$dir/one.keychain-db" 2>&1); then fail "it went on"; fi
 case "$refused" in *"$update_key"*) fail "a refused update key was printed" ;; esac
 stops "must start with https" "a test build with an unsafe feed address stops" release "$dir/one.keychain-db" --test-feed http://example.com/appcast.xml
-UPDATE_FEED=https://example.com/appcast.xml  # must have no effect
-export UPDATE_FEED
+# These must have no effect. The settings of the release are compared below.
+export UPDATE_FEED=https://example.com/appcast.xml TEST=1 TEST_FEED=https://example.com/appcast.xml ProoflyTestBuild=true
 [ ! -e "$app" ] || fail "a refused release left an app"
+rm "$dir/one.keychain-db"  # locked by the refused releases
+printf '%s\n' "$password" | "$keys" restore "$backup" "$dir/one.keychain-db" > /dev/null
 
 # Two releases, the second with a restored certificate
 "$repo/build.sh" > "$dir/log" 2>&1 || { cat "$dir/log"; fail "ordinary build"; }
 cp -R "$repo/build/Proofly.app" "$dir/adhoc.app"
 archive=$(echo "$repo"/.build/llama-*.tar.gz)
 cp "$archive" "$dir/archive"
-# Two things that must not get into a release: a changed copy of llama-server, and a file that Git ignores and that cannot compile.
+# Two things that must not get into a release: an engine that is already unpacked, and a file that Git ignores and that cannot compile.
 cp /usr/bin/true "${archive%.tar.gz}/llama-server"
+git -C "$repo" add -f "${archive%.tar.gz}"
+commit
 echo "Sources/Proofly/Hidden.swift" >> "$repo/.git/info/exclude"
 echo "this is not Swift" > "$repo/Sources/Proofly/Hidden.swift"
-release "$dir/one.keychain-db" > "$dir/log" 2>&1 || { cat "$dir/log"; fail "release build"; }
+KEEP_UNLOCKED=1 release "$dir/one.keychain-db" > "$dir/log" 2>&1 || { cat "$dir/log"; fail "release build"; }
+if is_locked "$dir/one.keychain-db"; then fail "KEEP_UNLOCKED has no effect"; fi
 mv "$app" "$dir/one.app"
 uuid() { otool -l "$1" | awk '$1 == "uuid" { print $2 }'; }
 [ "$(uuid "$dir/one.app/Contents/Helpers/llama-server")" = "$(uuid "$dir/adhoc.app/Contents/Helpers/llama-server")" ] || fail "the release has the changed llama-server"
@@ -132,7 +157,9 @@ ok "a release takes nothing from earlier builds or ignored files"
 rm "$dir/one.keychain-db"
 printf '%s\n' "$password" | "$keys" restore "$backup" "$dir/two.keychain-db" > /dev/null
 version 0.9 9
-release "$dir/two.keychain-db" > "$dir/log" 2>&1 || { cat "$dir/log"; fail "second release build"; }
+SWIFT_EXEC=/usr/bin/false release "$dir/two.keychain-db" > "$dir/log" 2>&1 || { cat "$dir/log"; fail "second release build, with a variable that must have no effect"; }
+ok "the environment does not change a release"
+is_locked "$dir/two.keychain-db" || fail "a release leaves the keychain unlocked"
 mv "$app" "$dir/two.app"
 
 requirement() { codesign -d -r- "$1" 2>/dev/null | sed -n 's/^.*designated => //p'; }
@@ -167,7 +194,7 @@ if grep -q "<key>SU" "$dir/adhoc.app/Contents/Info.plist"; then fail "a build wi
 paths=$(otool -l "$dir/two.app/Contents/MacOS/Proofly" | sed -n 's/^ *path \(.*\) (offset.*/\1/p' | LC_ALL=C sort | tr '\n' ' ')
 [ "$paths" = "/usr/lib/swift @executable_path/../Frameworks " ] || fail "Proofly looks for libraries outside of the app: $paths"
 [ -s "$dir/two.app/Contents/Resources/Sparkle-LICENSE.txt" ] || fail "Sparkle's licence is missing"
-ok "a release has the update key and the feed address, an ordinary build has neither"
+ok "a release has the update key and the feed address, an ordinary build has neither, and variables change neither"
 mkdir "$dir/feed"
 ditto -ck --keepParent "$dir/two.app" "$dir/feed/two.zip"
 stops "must hold Proofly.app" "a feed for an app with another name is refused" "$repo/scripts/make-feed.sh" "$dir/feed" https://example.com < <(printf '%s\n' "$update_key")
@@ -183,12 +210,19 @@ mkdir "$dir/ignores" "$dir/changes"
 printf '#!/bin/sh\nHOME="%s" exec /usr/bin/security "$@"\n' "$HOME" > "$dir/ignores/security"
 printf '#!/bin/sh\n/usr/bin/security "$@"\n[ "$1 $HOME" != "list-keychains %s" ] || { echo x >> "%s"; wc -l < "%s"; }\n' "$HOME" "$dir/count" "$dir/count" > "$dir/changes/security"
 chmod +x "$dir/ignores/security" "$dir/changes/security"
-PATH=$dir/ignores:$PATH stops "does not use the private keychain list" "a release stops if macOS ignores the private home" release "$dir/two.keychain-db"
+rm "$dir/two.keychain-db"
+printf '%s\n' "$password" | "$keys" restore "$backup" "$dir/two.keychain-db" > /dev/null
+use_path "$dir/ignores:"
+stops "does not use the private keychain list" "a release stops if macOS ignores the private home" release "$dir/two.keychain-db"
+is_locked "$dir/two.keychain-db" || fail "a failed release leaves the keychain unlocked"
+ok "the keychain is locked after a release, also a failed one"
 PATH=$dir/ignores:$PATH stops "does not use the private keychain list" "restoring stops too" "$keys" restore "$backup" "$dir/three.keychain-db" < <(printf '%s\n' "$password")
 [ ! -e "$dir/three.keychain-db" ] || fail "a stopped script left a keychain"
 # The damaged archive ends this release early. The changed settings must be reported all the same.
 echo x >> "$archive"
-PATH=$dir/changes:$PATH stops "changed while this ran" "a release reports it if the real settings change" release "$dir/two.keychain-db"
+use_path "$dir/changes:"
+stops "changed while this ran" "a release reports it if the real settings change" release "$dir/two.keychain-db"
+use_path ""
 stops "does not have the expected checksum" "a release stops if the llama.cpp archive was changed" release "$dir/two.keychain-db"
 cp "$dir/archive" "$archive"
 
@@ -199,7 +233,7 @@ compgen -G "$dir/tmp/proofly-home.*" > /dev/null || fail "the release did not st
 [ "$(stat -f %Lp "$dir"/tmp/proofly-home.*)" = 700 ] || fail "others can open the private home"
 kill -TERM $job
 if wait $job; then fail "an interrupted release goes on"; fi
-[ ! -e "$app" ] || fail "an interrupted release left an app"
+[ ! -e "$app" ] && [ ! -e "$repo/build/release.unfinished" ] || fail "an interrupted release left an app"
 [ -z "$(ls "$dir/tmp" | grep -E '^(proofly-.*|tmp)\.')" ] || fail "temporary folders remain: $(ls "$dir/tmp")"
 cmp -s "$repo/build/Proofly.app/Contents/MacOS/Proofly" "$dir/adhoc.app/Contents/MacOS/Proofly" || fail "a release changed the ordinary build"
 ok "releases do not touch the ordinary build"

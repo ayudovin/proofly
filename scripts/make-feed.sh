@@ -22,7 +22,7 @@ RELEASE_CERTIFICATE=$(value_of CERTIFICATE_SHA1 < release-certificate.env)
 case "$RELEASE_CERTIFICATE" in *[!0-9A-F]*) RELEASE_CERTIFICATE= ;; ????????????????????????????????????????) ;; *) RELEASE_CERTIFICATE= ;; esac
 [ -n "$RELEASE_CERTIFICATE" ] || fail "release-certificate.env does not name the release certificate yet, see docs/releasing.md."
 
-temp=$(mktemp -d)
+temp=$(mktemp -d "${TMPDIR:-/tmp}/proofly-feed.XXXXXX")
 trap 'hdiutil detach -quiet "$temp/image" 2>/dev/null || true; rm -rf "$temp"' EXIT
 trap 'exit 1' INT TERM HUP
 [ "$(ls -A "$folder" | wc -l)" -eq 1 ] || fail "$folder must hold only the update file."
