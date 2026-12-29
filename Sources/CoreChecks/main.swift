@@ -40,6 +40,18 @@ check("detects misspelled English", Language.detect("I has went to teh store yes
 check("ignores Russian", Language.detect("Привет, как у тебя дела сегодня") == nil)
 check("ignores German", Language.detect("Ich möchte morgen mit dir ins Kino gehen, wenn du Zeit hast und das Wetter schlecht ist") == nil)
 
+// The apps named in issue 4, and one of each kind that was already on the list.
+let offByDefault = ["com.jetbrains.intellij", "com.jetbrains.pycharm", "com.jetbrains.WebStorm", "com.vscodium", "org.alacritty", "com.github.wez.wezterm",
+                    "org.keepassxc.keepassxc", "com.agilebits.onepassword7", "com.apple.Terminal", "com.apple.dt.Xcode", "com.apple.Passwords"]
+check("known editors, terminals and password managers are off by default", offByDefault.allSatisfy { AppChoices.isSkipped($0, choices: [:]) })
+check("early access JetBrains editors are off by default", AppChoices.isSkipped("com.jetbrains.goland-EAP", choices: [:])
+    && !AppChoices.isSkipped("com.jetbrains.goland-EAP", choices: ["com.jetbrains.goland-EAP": true]))
+check("other apps are on by default", !AppChoices.isSkipped("com.apple.TextEdit", choices: [:]) && !AppChoices.isSkipped(nil, choices: [:]))
+check("an app the user turned on stays on", !AppChoices.isSkipped("org.alacritty", choices: ["org.alacritty": true]))
+check("an app the user turned off stays off", AppChoices.isSkipped("com.apple.TextEdit", choices: ["com.apple.TextEdit": false])
+    && AppChoices.isSkipped("org.alacritty", choices: ["org.alacritty": false]))
+check("a choice for one app does not affect others", AppChoices.isSkipped("com.vscodium", choices: ["org.alacritty": true]))
+
 check("strips tags", Prompts.accept("<text>\nI went home.\n</text>", for: "I goed home.", kind: .fix) == "I went home.")
 check("rejects an answer instead of a fix", Prompts.accept("Paris, of course!!!", for: "what is capital of France", kind: .fix) == nil)
 check("rejects runaway output", Prompts.accept(String(repeating: "a ", count: 99), for: "short text here", kind: .improve) == nil)

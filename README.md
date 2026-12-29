@@ -42,12 +42,17 @@ Type a few words in English and pause for about a second. When a suggestion appe
 The menu bar icon lets you turn Proofly off, for one app or everywhere, and start it at login.
 "Try It Out…" opens a window that works without the permission.
 
+A [known list](Sources/ProoflyCore/AppChoices.swift) of terminals, code editors, password managers and launchers is off by default.
+Other apps are on, including any that the list misses. To turn Proofly off for an app, switch to that app, click the Proofly icon in
+the menu bar and uncheck **Check in *app name***. The same item turns it back on. Proofly remembers your choice for each app.
+
 ## Privacy
 
 - The model server listens on `127.0.0.1` only and requires a random key generated at each launch.
 - The only thing Proofly downloads is the model, from Hugging Face, when you click Download. It makes no other internet requests.
 - Your text is not logged or written to disk. Recent suggestions are kept in memory until you quit.
-- Fields that macOS marks as secure, such as passwords, are skipped. Terminals, code editors and password managers are off by default.
+- Fields that macOS marks as secure, such as passwords, are skipped. Known terminals, code editors and password managers are off by default;
+  [turn Proofly off](#use) yourself in any other app with private text.
 - If an app ignores a direct replacement, Proofly pastes through the clipboard and then restores its contents.
 
 ## Limitations
