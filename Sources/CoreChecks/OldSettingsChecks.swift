@@ -1,11 +1,16 @@
 import Foundation
 import ProoflyCore
 
-/// Uses made-up settings domains, never Proofly's own.
+/// Uses made-up settings domains, never Proofly's own. A path as the name keeps their files out of ~/Library/Preferences,
+/// where macOS would leave an empty file for each.
 func checkOldSettings() {
+    let folder = FileManager.default.temporaryDirectory.appending(path: "proofly-checks-\(UUID().uuidString)")
+    try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+
     /// Runs `body` with an old and a new domain, then removes both.
     func with(old: [String: Any], new: [String: Any] = [:], _ body: (_ defaults: UserDefaults, _ saved: () -> NSDictionary, _ launch: () -> Void, _ oldName: String) -> Void) {
-        let name = "proofly-checks-\(UUID().uuidString)", oldName = name + "-old"
+        let name = folder.appending(path: UUID().uuidString).path, oldName = name + "-old"
         let defaults = UserDefaults(suiteName: name)!
         defaults.setPersistentDomain(old, forName: oldName)
         defaults.setPersistentDomain(new, forName: name)
