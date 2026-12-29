@@ -65,7 +65,7 @@ their own libraries. macOS therefore does not check who signed the libraries the
 
 ```sh
 mkdir <folder>
-./scripts/make-disk-image.sh build/Proofly.app <folder>/Proofly.dmg
+./scripts/make-disk-image.sh <Proofly.app from the release build> <folder>/Proofly.dmg
 ```
 
 It has only Proofly and a shortcut to Applications. People download this file, and updates use the same one. The script needs no key. It
