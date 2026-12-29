@@ -9,9 +9,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
     let monitor = FieldMonitor()
     let popup = Popup()
     let hotKeys = HotKeys()
+    let clipboard: ClipboardLoan
     private var statusItem: NSStatusItem?
     private var work: Task<Void, Never>?
     private var current: (field: FocusedField, target: TextTarget)?
+    private var replacing = false
     private var dismissed: Set<String> = []
     private var cache: [String: (fix: String?, improved: String?)] = [:]
     private var status = "Starting the model…"
@@ -20,6 +22,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
     let setup = SetupState()
     private var setupWindow: NSWindow?
     private(set) var tryText: NSTextView?
+
+    init(clipboard: ClipboardLoan = ClipboardLoan()) {
+        self.clipboard = clipboard
+        super.init()
+    }
 
     private var enabled: Bool {
         get { UserDefaults.standard.object(forKey: "enabled") as? Bool ?? true }
@@ -52,12 +59,32 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
         monitor.onPause = { [weak self] field, target in MainActor.assumeIsolated { self?.check(field, target) } }
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(appActivated), name: NSWorkspace.didActivateApplicationNotification, object: nil)
         lastApp = NSWorkspace.shared.frontmostApplication
+        if CommandLine.arguments.contains("--paste-check") { return }  // starts only what it needs
         if enabled { resume() }
         setup.modelReady = { [weak self] in
             guard let self, self.enabled else { return }
             self.resume()
         }
         if !CommandLine.arguments.contains("--e2e"), !setup.isComplete { showSetup() }
+    }
+
+    /// The saved clipboard is only in memory, so quitting must not drop it silently.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard clipboard.isActive else { return .terminateNow }
+        let alert = NSAlert()
+        alert.messageText = "Restore your previous clipboard?"
+        alert.informativeText = "The suggestion is still on the clipboard because Proofly couldn't confirm that the app pasted it. Proofly forgets your previous clipboard when it quits."
+        alert.addButton(withTitle: "Restore and Quit")
+        alert.addButton(withTitle: "Quit Without Restoring")
+        alert.addButton(withTitle: "Cancel")
+        NSApp.activate(ignoringOtherApps: true)
+        popup.isPaused = true
+        defer { popup.isPaused = false }
+        switch alert.runModal() {
+        case .alertFirstButtonReturn: clipboard.giveBack(); return .terminateNow
+        case .alertSecondButtonReturn: return .terminateNow
+        default: return .terminateCancel
+        }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -107,14 +134,14 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
             } catch {
                 guard !Task.isCancelled else { return }
                 status = error.localizedDescription
-                popup.hide(); hotKeys.disable()
+                hideSuggestion()
             }
         }
     }
 
     private func show(_ suggestion: Suggestion) {
         guard let current else { return }
-        guard suggestion.fix != nil || suggestion.improved != nil else { popup.hide(); hotKeys.disable(); return }
+        guard suggestion.fix != nil || suggestion.improved != nil else { hideSuggestion(); return }
         FieldMonitor.queue.async { [weak self] in
             let end = max(NSMaxRange(current.target.range) - 1, 0)
             let anchor = current.field.bounds(of: NSRange(location: end, length: 1))
@@ -130,32 +157,95 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
         work?.cancel()
         work = nil
         current = nil
-        popup.hide()
+        hideSuggestion()
+    }
+
+    private func hideSuggestion() {
+        // A notice may be the only way to the suggestion or the clipboard, so only the user closes it.
+        if popup.suggestion?.notice == nil { popup.hide() }
         hotKeys.disable()
     }
 
     func apply(_ kind: CheckKind) {
         guard let current, let suggestion = popup.suggestion,
               let text = kind == .fix ? suggestion.fix : suggestion.improved else { return }
+        replace(current.target, in: current.field, with: text)
+    }
+
+    // MARK: Replacing
+
+    func replace(_ target: TextTarget, in field: FocusedField, with text: String) {
+        guard !replacing else { return }
+        replacing = true
         work?.cancel()
         hotKeys.disable()
+        let replacement = Replacement(of: target, with: text, in: field, clipboard: clipboard)
         FieldMonitor.queue.async { [weak self, monitor] in
-            let ok = current.field.replace(current.target, with: text)
-            if ok { monitor.acceptCurrentText(of: current.field) }
+            let state = replacement.start()
+            if state == .replaced { monitor.acceptCurrentText(of: field) }
             DispatchQueue.main.async {
                 guard let self else { return }
-                if ok { self.reset(); return }
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(text, forType: .string)
-                let anchor = NSRect(origin: NSEvent.mouseLocation, size: .zero)
-                self.popup.show(Suggestion(original: suggestion.original, message: "Couldn't replace the text here. The suggestion is copied, press ⌘V to paste it."), near: anchor)
+                self.replacing = false
+                switch state {
+                case .replaced: self.reset()
+                case .waiting: self.reset(); self.follow(replacement, in: field, text: text, checks: 1)
+                case .failed: self.showFailure(text)
+                }
             }
         }
+    }
+
+    /// Keeps looking for a replacement that the app has not shown yet. After about 1.5 seconds, tells the user where the clipboard is.
+    private func follow(_ replacement: Replacement, in field: FocusedField, text: String, checks: Int, notified: Bool = false) {
+        FieldMonitor.queue.asyncAfter(deadline: .now() + (checks < 60 ? 0.3 : 1)) { [weak self, monitor] in
+            let state = replacement.check()
+            if state == .replaced { monitor.acceptCurrentText(of: field) }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                if !self.clipboard.isActive, self.popup.suggestion?.notice?.restores == true { self.popup.hide() }
+                switch state {
+                case .replaced: break
+                case .waiting:
+                    let notify = checks == 5 && self.clipboard.isActive
+                    if notify { self.showClipboardNotice() }
+                    self.follow(replacement, in: field, text: text, checks: checks + 1, notified: notified || notify)
+                case .failed:
+                    if !notified { self.showFailure(text) }
+                }
+            }
+        }
+    }
+
+    private func showFailure(_ text: String) {
+        // Copying now would drop the clipboard saved for an earlier paste, so offer that one back first.
+        if clipboard.isActive { return showClipboardNotice() }
+        show(Notice(message: "Couldn't confirm the replacement. If the text hasn't changed, copy the suggestion and paste it yourself. "
+                        + "Copying it replaces what is on your clipboard.",
+                    button: "Copy Suggestion") { [weak self] in
+            self?.clipboard.copy(text)
+            self?.popup.hide()
+        })
+    }
+
+    private func showClipboardNotice() {
+        show(Notice(message: "The suggestion is still on the clipboard because Proofly couldn't confirm that the app pasted it. Your previous clipboard is saved. "
+                        + "If the app may still paste, wait: after you restore, the app would paste your previous clipboard instead.",
+                    button: "Restore Previous Clipboard", restores: true) { [weak self] in self?.restoreClipboard() })
+    }
+
+    private func show(_ notice: Notice) {
+        popup.show(Suggestion(original: "", notice: notice), near: NSRect(origin: NSEvent.mouseLocation, size: .zero))
+    }
+
+    @objc func restoreClipboard() {
+        clipboard.giveBack()
+        if !clipboard.isActive, popup.suggestion?.notice?.restores == true { popup.hide() }
     }
 
     private func dismiss() {
         if let current { dismissed.insert(current.target.text) }
         reset()
+        popup.hide()
     }
 
     // MARK: Menu
@@ -196,6 +286,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
         add(enabled ? status : "Off", nil)
         setup.refresh()
         if !setup.isComplete { add("Finish Setup…", #selector(showSetup)) }
+        if clipboard.isActive { add("Restore Previous Clipboard", #selector(restoreClipboard)) }
         menu.addItem(.separator())
         add("Check Text", #selector(toggleEnabled), on: enabled)
         if let app = lastApp, let id = app.bundleIdentifier {

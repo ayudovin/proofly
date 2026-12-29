@@ -7,25 +7,53 @@ struct Suggestion {
     var fix: String?
     var improved: String?
     var loadingImproved = false
-    var message: String?
+    var notice: Notice?
+}
+
+/// Shown instead of suggestions when a replacement needs the user's decision.
+struct Notice {
+    var message: String
+    var button: String
+    /// Whether it offers the previous clipboard. Then it goes away once that is back.
+    var restores = false
+    var action: () -> Void
 }
 
 struct SuggestionView: View {
     let suggestion: Suggestion
+    var width = PopupLayout.widths[0]
+    /// Heights for texts that do not fit. They scroll, while the buttons stay in view.
+    var limits: [CheckKind: CGFloat] = [:]
     var apply: (CheckKind) -> Void = { _ in }
     var dismiss: () -> Void = {}
+    /// What each button would change, compared once because the popup is laid out several times.
+    let texts: [CheckKind: Text]
+
+    init(suggestion: Suggestion, apply: @escaping (CheckKind) -> Void = { _ in }, dismiss: @escaping () -> Void = {}) {
+        self.suggestion = suggestion
+        self.apply = apply
+        self.dismiss = dismiss
+        var texts: [CheckKind: Text] = [:]
+        if let fix = suggestion.fix { texts[.fix] = Self.diff(suggestion.original, fix) }
+        if let improved = suggestion.improved { texts[.improve] = Self.diff(suggestion.original, improved) }
+        self.texts = texts
+    }
+
+    private static let padding = EdgeInsets(top: 12, leading: 12, bottom: 12, trailing: 26)
+    var textWidth: CGFloat { width - Self.padding.leading - Self.padding.trailing }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if let message = suggestion.message {
-                Label(message, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary)
+            if let notice = suggestion.notice {
+                Label(notice.message, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Button(notice.button, action: notice.action).controlSize(.small)
             }
-            if let fix = suggestion.fix {
-                section("Fix mistakes", keys: "⌃⌥F", kind: .fix, text: diff(suggestion.original, fix))
+            if let fix = texts[.fix] {
+                section("Fix mistakes", keys: "⌃⌥F", kind: .fix, text: fix)
             }
-            if suggestion.fix != nil, suggestion.improved != nil { Divider() }
-            if let improved = suggestion.improved {
-                section("Use better version", keys: "⌃⌥G", kind: .improve, text: Text(improved))
+            if texts.count == 2 { Divider() }
+            if let improved = texts[.improve] {
+                section("Use better version", keys: "⌃⌥G", kind: .improve, text: improved)
             } else if suggestion.loadingImproved {
                 HStack(spacing: 6) {
                     ProgressView().controlSize(.mini)
@@ -33,9 +61,8 @@ struct SuggestionView: View {
                 }
             }
         }
-        .padding(12)
-        .padding(.trailing, 14)
-        .frame(width: 380, alignment: .leading)
+        .padding(Self.padding)
+        .frame(width: width, alignment: .leading)
         .overlay(alignment: .topTrailing) {
             Button(action: dismiss) { Image(systemName: "xmark").font(.system(size: 9, weight: .bold)).padding(9).contentShape(Rectangle()) }
                 .buttonStyle(.plain).foregroundStyle(.secondary).help("Dismiss (⌃⌥⌫)").accessibilityLabel("Dismiss")
@@ -45,8 +72,7 @@ struct SuggestionView: View {
     }
 
     private func section(_ title: String, keys: String, kind: CheckKind, text: Text) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            text.font(.system(size: 13)).lineLimit(9).fixedSize(horizontal: false, vertical: true)
+        SuggestionSection(text: text, limit: limits[kind]) {
             Button { apply(kind) } label: {
                 HStack(spacing: 6) { Text(title); Text(keys).opacity(0.65) }.font(.system(size: 11, weight: .medium))
             }
@@ -54,15 +80,66 @@ struct SuggestionView: View {
         }
     }
 
-    private func diff(_ old: String, _ new: String) -> Text {
-        WordDiff.parts(from: old, to: new).reduce(Text("")) { result, part in
+    private static func diff(_ old: String, _ new: String) -> Text {
+        var result = AttributedString()
+        for part in WordDiff.parts(from: old, to: new) {
             switch part {
-            case .same(let s): return result + Text(s)
-            case .removed(let s): return result + Text(s).strikethrough().foregroundColor(.red) + Text("\u{2009}")
-            case .added(let s): return result + Text(s).foregroundColor(.green).bold()
+            case .same(let s): result += AttributedString(s)
+            case .removed(let s):
+                var removed = AttributedString(s)
+                removed.strikethroughStyle = .single
+                removed.foregroundColor = .red
+                result += removed + AttributedString("\u{2009}")
+            case .added(let s):
+                var added = AttributedString(s)
+                added.inlinePresentationIntent = .stronglyEmphasized
+                added.foregroundColor = .green
+                result += added
+            }
+        }
+        return Text(result).font(.system(size: 13))
+    }
+}
+
+/// A suggested text above its button. The text scrolls if it is taller than `limit`.
+private struct SuggestionSection<Accept: View>: View {
+    let text: Text
+    let limit: CGFloat?
+    @ViewBuilder let accept: Accept
+    /// Written without `@State`: in the macOS 27 SDK that is a macro, and the Command Line Tools lack its plugin.
+    private let bottom = State(initialValue: CGFloat.infinity)
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let limit {
+                ScrollView {
+                    wrapped.padding(.trailing, 12 /* scroll bar */).frame(maxWidth: .infinity, alignment: .leading).background(GeometryReader { content in
+                        Color.clear.preference(key: TextBottom.self, value: content.frame(in: .named("scroll")).maxY)
+                    })
+                }
+                .coordinateSpace(name: "scroll")
+                .frame(height: limit)
+                .onPreferenceChange(TextBottom.self) { bottom.wrappedValue = $0 }
+            } else {
+                wrapped
+            }
+            HStack {
+                accept
+                if let limit, bottom.wrappedValue > limit + 2 {
+                    Spacer()
+                    // Scroll bars are usually hidden, so say that there is more.
+                    Label("Scroll to read the rest", systemImage: "arrow.down").font(.system(size: 11)).foregroundStyle(.secondary)
+                }
             }
         }
     }
+
+    private var wrapped: some View { text.fixedSize(horizontal: false, vertical: true) }
+}
+
+private struct TextBottom: PreferenceKey {
+    static let defaultValue: CGFloat = .infinity
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = min(value, nextValue()) }
 }
 
 /// A floating panel that never takes the keyboard focus from the app being typed in.
@@ -80,6 +157,10 @@ final class Popup {
     var apply: (CheckKind) -> Void = { _ in }
     var dismiss: () -> Void = {}
     var isVisible: Bool { panel.isVisible }
+    /// Keeps the popup off the screen while a dialog is open, because it would cover the dialog.
+    var isPaused = false {
+        didSet { if isPaused { panel.orderOut(nil) } else if suggestion != nil { panel.orderFrontRegardless() } }
+    }
 
     init() {
         panel = Panel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
@@ -92,20 +173,46 @@ final class Popup {
     }
 
     func show(_ suggestion: Suggestion, near anchor: NSRect) {
-        self.suggestion = suggestion
-        let view = HostingView(rootView: SuggestionView(suggestion: suggestion, apply: apply, dismiss: dismiss))
-        let size = view.fittingSize
-        panel.contentView = view
+        let screens = NSScreen.screens
+        let screen = PopupLayout.screen(for: anchor, in: screens.map(\.frame)).map { screens[$0].visibleFrame }
+        show(suggestion, near: anchor, in: (screen ?? anchor).insetBy(dx: 8, dy: 8))
+    }
 
-        let screen = NSScreen.screens.first { $0.frame.intersects(anchor) } ?? NSScreen.main
-        let area = (screen?.visibleFrame ?? anchor).insetBy(dx: 8, dy: 8)
-        var origin = NSPoint(x: anchor.minX, y: anchor.minY - size.height - 8)
-        if origin.y < area.minY { origin.y = anchor.maxY + 8 }
-        origin.x = min(max(origin.x, area.minX), area.maxX - size.width)
-        origin.y = min(max(origin.y, area.minY), area.maxY - size.height)
-        panel.setFrame(NSRect(origin: origin, size: size), display: true)
+    func show(_ suggestion: Suggestion, near anchor: NSRect, in area: NSRect) {
+        let view = layOut(suggestion, maxHeight: PopupLayout.maxHeight(near: anchor, in: area), in: area)
+        let size: NSSize
+        if isVisible, self.suggestion?.original == suggestion.original, let hosting = panel.contentView as? HostingView {
+            hosting.rootView = view  // the better version arrived: keep the place the user has scrolled to
+            size = hosting.fittingSize
+        } else {
+            let hosting = HostingView(rootView: view)
+            size = hosting.fittingSize
+            panel.contentView = hosting
+        }
+        self.suggestion = suggestion
+        panel.setFrame(PopupLayout.frame(size: size, near: anchor, in: area), display: true)
         panel.invalidateShadow()
-        panel.orderFrontRegardless()
+        if !isPaused { panel.orderFrontRegardless() }
+    }
+
+    /// Picks a width, and lets the texts scroll if the whole suggestion is still taller than `maxHeight`.
+    private func layOut(_ suggestion: Suggestion, maxHeight: CGFloat, in area: NSRect) -> SuggestionView {
+        func height(_ view: some View) -> CGFloat { NSHostingView(rootView: view).fittingSize.height }
+        var view = SuggestionView(suggestion: suggestion, apply: apply, dismiss: dismiss)
+        var total: CGFloat = 0
+        view.width = PopupLayout.width(maxHeight: maxHeight, in: area) { width in
+            view.width = width
+            total = height(view)
+            return total
+        }
+        guard total > maxHeight else { return view }
+        let kinds = Array(view.texts.keys)
+        let needs = kinds.map { height(view.texts[$0]!.fixedSize(horizontal: false, vertical: true).frame(width: view.textWidth)) }
+        let room = maxHeight - (total - needs.reduce(0, +))
+        for (index, given) in PopupLayout.share(room, between: needs).enumerated() where given < needs[index] {
+            view.limits[kinds[index]] = given.rounded(.down)
+        }
+        return view
     }
 
     func snapshot() -> Data? {

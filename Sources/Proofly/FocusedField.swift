@@ -19,11 +19,6 @@ struct FocusedField {
 
     func bounds(of range: NSRange) -> NSRect? { Self.onSafeThread(pid) { readBounds(of: range) } }
 
-    /// Replaces the target if it is still in the field unchanged. Returns true once the field shows the new text.
-    func replace(_ target: TextTarget, with replacement: String) -> Bool {
-        Self.onSafeThread(pid) { write(target, replacement) }
-    }
-
     private static func read(pid: pid_t) -> FocusedField? {
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.4)
@@ -69,63 +64,6 @@ struct FocusedField {
         return Self.flip(CGRect(origin: origin, size: size))
     }
 
-    private func write(_ target: TextTarget, _ replacement: String) -> Bool {
-        guard let now = Self.copy(element, kAXValueAttribute) as? String, let range = target.locate(in: now) else { return false }
-        let expected = (now as NSString).replacingCharacters(in: range, with: replacement)
-
-        func succeeded() -> Bool {
-            for _ in 0..<10 {
-                if Self.copy(element, kAXValueAttribute) as? String == expected { return true }
-                usleep(60_000)
-            }
-            return false
-        }
-
-        guard select(range) else { return false }
-        if AXUIElementSetAttributeValue(element, kAXSelectedTextAttribute as CFString, replacement as CFString) == .success, succeeded() { return true }
-
-        // Some apps ignore the call above. Paste instead, but only over exactly the original text.
-        guard Self.copy(element, kAXValueAttribute) as? String == now, select(range) else { return false }
-        usleep(60_000)
-        guard Self.copy(element, kAXSelectedTextAttribute) as? String == target.text,
-              NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return false }
-        return Self.paste(replacement, into: pid, until: succeeded)
-    }
-
-    private func select(_ range: NSRange) -> Bool {
-        var cfRange = CFRange(location: range.location, length: range.length)
-        guard let value = AXValueCreate(.cfRange, &cfRange) else { return false }
-        return AXUIElementSetAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, value) == .success
-    }
-
-    private static func paste(_ text: String, into pid: pid_t, until done: () -> Bool) -> Bool {
-        let board = NSPasteboard.general
-        let saved: [NSPasteboardItem] = (board.pasteboardItems ?? []).map { item in
-            let copy = NSPasteboardItem()
-            for type in item.types { if let data = item.data(forType: type) { copy.setData(data, forType: type) } }
-            return copy
-        }
-        board.clearContents()
-        let item = NSPasteboardItem()
-        item.setString(text, forType: .string)
-        item.setData(Data(), forType: NSPasteboard.PasteboardType("org.nspasteboard.TransientType"))
-        board.writeObjects([item])
-        let ours = board.changeCount
-
-        let source = CGEventSource(stateID: .combinedSessionState)
-        for down in [true, false] {
-            let event = CGEvent(keyboardEventSource: source, virtualKey: 9, keyDown: down)  // V
-            event?.flags = .maskCommand
-            event?.postToPid(pid)
-        }
-        let result = done()
-        if board.changeCount == ours {
-            board.clearContents()
-            if !saved.isEmpty { board.writeObjects(saved) }
-        }
-        return result
-    }
-
     private static func isEditable(_ element: AXUIElement) -> Bool {
         var settable = DarwinBoolean(false)
         return AXUIElementIsAttributeSettable(element, kAXSelectedTextAttribute as CFString, &settable) == .success && settable.boolValue
@@ -146,4 +84,38 @@ struct FocusedField {
         let height = CGDisplayBounds(CGMainDisplayID()).height
         return NSRect(x: rect.minX, y: height - rect.maxY, width: rect.width, height: rect.height)
     }
+}
+
+extension FocusedField: ReplaceableField {
+    func currentText() -> String? { Self.onSafeThread(pid) { Self.copy(element, kAXValueAttribute) as? String } }
+    func selectedText() -> String? { Self.onSafeThread(pid) { Self.copy(element, kAXSelectedTextAttribute) as? String } }
+
+    func select(_ range: NSRange) -> Bool {
+        var cfRange = CFRange(location: range.location, length: range.length)
+        guard let value = AXValueCreate(.cfRange, &cfRange) else { return false }
+        return Self.onSafeThread(pid) { AXUIElementSetAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, value) == .success }
+    }
+
+    func replaceSelection(with text: String) -> DirectResult {
+        switch Self.onSafeThread(pid, { AXUIElementSetAttributeValue(element, kAXSelectedTextAttribute as CFString, text as CFString) }) {
+        case .success: return .accepted
+        case .cannotComplete: return .noAnswer
+        default: return .refused
+        }
+    }
+
+    func pressPaste() -> Bool {
+        let source = CGEventSource(stateID: .combinedSessionState)
+        let events = [true, false].compactMap { CGEvent(keyboardEventSource: source, virtualKey: 9, keyDown: $0) }  // V
+        guard events.count == 2 else { return false }
+        for event in events {
+            event.flags = .maskCommand
+            // Our own window works without the permission that sending keys to other apps needs.
+            if pid == getpid(), let own = NSEvent(cgEvent: event) { NSApp.postEvent(own, atStart: false) } else { event.postToPid(pid) }
+        }
+        return true
+    }
+
+    var isInFront: Bool { NSWorkspace.shared.frontmostApplication?.processIdentifier == pid }
+    var isGone: Bool { kill(pid, 0) == -1 && errno == ESRCH }
 }

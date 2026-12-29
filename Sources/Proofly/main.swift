@@ -35,10 +35,12 @@ if arguments.first == "--check" {
 
 MainActor.assumeIsolated {
     let app = NSApplication.shared
-    let controller = AppController()
+    let pasteCheck = arguments.first == "--paste-check"
+    let controller = AppController(clipboard: pasteCheck ? ClipboardLoan(PasteCheck.board) : ClipboardLoan())
     app.delegate = controller
     app.setActivationPolicy(.accessory)
     if arguments.first == "--setup-snapshots", arguments.count > 1 { SetupSnapshots.run(to: arguments[1]) }
     if arguments.first == "--e2e" { EndToEnd.run(controller, screenshot: arguments.dropFirst().first) }
+    if pasteCheck { PasteCheck.run(controller, screenshot: arguments.dropFirst().first) }
     withExtendedLifetime(controller) { app.run() }
 }
