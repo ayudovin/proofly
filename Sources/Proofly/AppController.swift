@@ -5,14 +5,6 @@ import ProoflyCore
 
 @MainActor
 final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelegate {
-    /// Code, shells and secrets: suggestions there are noise or a privacy risk.
-    nonisolated static let skippedByDefault: Set<String> = [
-        "com.apple.Terminal", "com.googlecode.iterm2", "com.mitchellh.ghostty", "dev.warp.Warp-Stable", "net.kovidgoyal.kitty",
-        "com.apple.dt.Xcode", "com.microsoft.VSCode", "com.todesktop.230313mzl4w4u92", "dev.zed.Zed", "com.sublimetext.4",
-        "com.apple.Passwords", "com.apple.keychainaccess", "com.1password.1password", "com.bitwarden.desktop",
-        "com.apple.Spotlight", "com.raycast.macos",
-    ]
-
     let engine = Engine()
     let monitor = FieldMonitor()
     let popup = Popup()
@@ -42,9 +34,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
     }
 
     nonisolated static func isSkipped(_ bundleID: String?) -> Bool {
-        guard let bundleID else { return false }
-        let choices = UserDefaults.standard.dictionary(forKey: "apps") as? [String: Bool] ?? [:]
-        return !(choices[bundleID] ?? !skippedByDefault.contains(bundleID))
+        AppChoices.isSkipped(bundleID, choices: UserDefaults.standard.dictionary(forKey: "apps") as? [String: Bool] ?? [:])
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
