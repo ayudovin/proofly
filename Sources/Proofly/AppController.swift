@@ -41,6 +41,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
         buildMenus()
         popup.apply = { [weak self] in self?.apply($0) }
         popup.dismiss = { [weak self] in self?.dismiss() }
+        popup.shortcutsChanged = { [weak self] in self?.hotKeys.enable($0) }
+        popup.showWaiting = { [weak self] in self?.show($0) }
         hotKeys.handler = { [weak self] action in
             MainActor.assumeIsolated {
                 switch action {
@@ -134,21 +136,20 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
             } catch {
                 guard !Task.isCancelled else { return }
                 status = error.localizedDescription
-                hideSuggestion()
+                popup.hideSuggestion()
             }
         }
     }
 
     private func show(_ suggestion: Suggestion) {
         guard let current else { return }
-        guard suggestion.fix != nil || suggestion.improved != nil else { hideSuggestion(); return }
+        guard suggestion.fix != nil || suggestion.improved != nil else { popup.hideSuggestion(); return }
         FieldMonitor.queue.async { [weak self] in
             let end = max(NSMaxRange(current.target.range) - 1, 0)
             let anchor = current.field.bounds(of: NSRange(location: end, length: 1))
             DispatchQueue.main.async {
                 guard let self, self.current?.target == current.target else { return }
                 self.popup.show(suggestion, near: anchor ?? NSRect(origin: NSEvent.mouseLocation, size: .zero))
-                self.hotKeys.enable()
             }
         }
     }
@@ -157,13 +158,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
         work?.cancel()
         work = nil
         current = nil
-        hideSuggestion()
-    }
-
-    private func hideSuggestion() {
-        // A notice may be the only way to the suggestion or the clipboard, so only the user closes it.
-        if popup.suggestion?.notice == nil { popup.hide() }
-        hotKeys.disable()
+        popup.hideSuggestion()
     }
 
     func apply(_ kind: CheckKind) {
@@ -178,7 +173,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
         guard !replacing else { return }
         replacing = true
         work?.cancel()
-        hotKeys.disable()
+        hotKeys.enable([])
         let replacement = Replacement(of: target, with: text, in: field, clipboard: clipboard)
         FieldMonitor.queue.async { [weak self, monitor] in
             let state = replacement.start()
@@ -189,7 +184,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
                 switch state {
                 case .replaced: self.reset()
                 case .waiting: self.reset(); self.follow(replacement, in: field, text: text, checks: 1)
-                case .failed: self.showFailure(text)
+                case .failed: self.reset(); self.showFailure(text)
                 }
             }
         }
@@ -204,7 +199,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
             if state == .replaced { monitor.acceptCurrentText(of: field) }
             DispatchQueue.main.async {
                 guard let self else { return }
-                if !self.clipboard.isActive, self.popup.suggestion?.notice?.restores == true { self.popup.hide() }
+                if !self.clipboard.isActive { self.popup.removeRestoreNotice() }
                 switch state {
                 case .replaced: break
                 case .waiting:
@@ -219,35 +214,34 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
     }
 
     private func showFailure(_ text: String) {
-        // Copying now would drop the clipboard saved for an earlier paste, so offer that one back first.
-        if clipboard.isActive { return showClipboardNotice() }
-        show(Notice(message: "Couldn't confirm the replacement. If the text hasn't changed, copy the suggestion and paste it yourself. "
-                        + "Copying it replaces what is on your clipboard.",
-                    button: "Copy Suggestion") { [weak self] in
-            self?.clipboard.copy(text)
-            self?.popup.hide()
+        popup.show(Notice(message: "Couldn't confirm the replacement. If the text hasn't changed, copy the suggestion and paste it yourself. "
+                              + "Copying it replaces what is on your clipboard.",
+                          button: "Copy Suggestion") { [weak self] in
+            guard let self else { return }
+            if self.clipboard.isActive { return self.showClipboardNotice() }
+            self.clipboard.copy(text)
+            self.popup.closeNotice()
         })
+        // Copying now would drop the clipboard saved for an earlier paste, so offer that one back first.
+        if clipboard.isActive { showClipboardNotice() }
     }
 
     private func showClipboardNotice() {
-        show(Notice(message: "The suggestion is still on the clipboard because Proofly couldn't confirm that the app pasted it. Your previous clipboard is saved. "
-                        + "If the app may still paste, wait: after you restore, the app would paste your previous clipboard instead.",
-                    button: "Restore Previous Clipboard", restores: true) { [weak self] in self?.restoreClipboard() })
-    }
-
-    private func show(_ notice: Notice) {
-        popup.show(Suggestion(original: "", notice: notice), near: NSRect(origin: NSEvent.mouseLocation, size: .zero))
+        popup.show(Notice(message: "The suggestion is still on the clipboard because Proofly couldn't confirm that the app pasted it. Your previous clipboard is saved. "
+                              + "If the app may still paste, wait: after you restore, the app would paste your previous clipboard instead.",
+                          button: "Restore Previous Clipboard", restores: true) { [weak self] in self?.restoreClipboard() })
     }
 
     @objc func restoreClipboard() {
         clipboard.giveBack()
-        if !clipboard.isActive, popup.suggestion?.notice?.restores == true { popup.hide() }
+        if !clipboard.isActive { popup.removeRestoreNotice() }
     }
 
     private func dismiss() {
+        // A suggestion that waits behind the notice has not been seen, so it is not dismissed with it.
+        if popup.suggestion?.notice != nil { popup.closeNotice(); return }
         if let current { dismissed.insert(current.target.text) }
         reset()
-        popup.hide()
     }
 
     // MARK: Menu
