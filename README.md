@@ -75,7 +75,8 @@ the menu bar and uncheck **Check in *app name***. The same item turns it back on
 
 - Suggestions can be wrong or miss mistakes. Read them before accepting.
 - Proofly hides an answer that does not look like an edit of your text: one in another language, or a better version that shares too few
-  words with the original. A bold but valid rewrite can be hidden too, and a wrong answer that keeps most of your words is still shown.
+  words with the original. Small typos and common chat abbreviations are taken into account, but a good correction of a short text with
+  many of them can still be hidden, and so can a bold but valid rewrite. A wrong answer that keeps most of your words is still shown.
 - Tried by hand in TextEdit and Telegram. Other apps may not share their text; Google Docs usually does not.
 - Only the paragraph around the cursor is checked, up to 1,200 characters.
 - macOS does not tell Proofly whether an app has handled a paste. If the suggestion does not appear within about two seconds, it stays

@@ -35,9 +35,13 @@ public struct Language: Equatable, Sendable {
         guard let new = bestGuess(result), new.confidence >= 0.8 else { return false }
         // Typos can hide the language of a short original. It is then taken to be one that Proofly checks.
         let expected = detect(original).map { [$0] } ?? enabled
-        if expected.contains(where: { $0.code == new.language.rawValue }) { return false }
-        // A foreign name can mislead the recognizer, but then it misreads both texts the same way.
-        return bestGuess(original)?.language != new.language
+        func isExpected(_ language: NLLanguage) -> Bool { expected.contains { $0.code == language.rawValue } }
+        if isExpected(new.language) { return false }
+        // A foreign name or greeting can mislead the recognizer. Then it misreads both texts the same way,
+        // or the words that were added are in the right language.
+        if bestGuess(original)?.language == new.language { return false }
+        guard let added = bestGuess(Wording.added(to: original, in: result)) else { return false }
+        return !isExpected(added.language)
     }
 
     private static func bestGuess(_ text: String) -> (language: NLLanguage, confidence: Double)? {

@@ -80,6 +80,26 @@ private let shortWrongAnswers = [
     ("Translate: good morning", "Guten Morgen"), ("good night my friend", "Buenas noches, amigo."),
 ]
 
+/// Short texts with many typos or chat abbreviations. Hardly any word stays the same, but nothing new is said.
+private let chatRewrites = [
+    ("thx 4 ur help w the report", "Thanks for your help with the report."),
+    ("wat r u doin this wknd", "What are you doing this weekend?"),
+    ("do u wanna hang out l8r 2day", "Do you want to hang out later today?"),
+    ("thx alot for ur help", "Thank you very much for your help."),
+    ("sry cant make it tmrw, smth came up", "Sorry, I can't make it tomorrow; something came up."),
+    ("teh meetting wsa verry productiv tody", "The meeting was very productive today."),
+    ("i dint recieved ur mesage yestrday", "I didn't receive your message yesterday."),
+    ("We was in Malaga and Cordoba", "We were in Málaga and Córdoba."),
+    ("the parcel weight 5kg and cost 20$", "The parcel weighs 5 kg and costs $20."),
+]
+
+private let chatWrongAnswers = [
+    ("wat r u doin", "I'm helping you with your text."), ("thx 4 ur help", "You're welcome! Happy to help."),
+    ("can u help me w my homwork", "Of course! What subject is it?"), ("who are u", "I am a language model."),
+    ("r u coming 2nite", "Yes, I will be there tonight!"), ("c u tmrw my freind", "À demain, mon ami."),
+    ("What time does the store close on Sundays?", "The store closes at 6 PM on Sundays."),
+]
+
 func checkAnswers() {
     func shown(_ pair: (String, String), _ kind: CheckKind) -> Bool { Prompts.accept(pair.1, for: pair.0, kind: kind) == pair.1 }
 
@@ -90,6 +110,9 @@ func checkAnswers() {
     }
     for pair in shortWrongAnswers { check("hides a short wrong answer: \(pair.1)", !shown(pair, .improve)) }
 
+    for pair in chatRewrites { check("shows the chat rewrite: \(pair.1)", shown(pair, .improve)) }
+    for pair in chatWrongAnswers { check("hides the wrong chat answer: \(pair.1)", !shown(pair, .improve)) }
+
     let sentence = "Translate this sentence into French: the cat sleep on the sofa."
     for answer in ["Traduisez cette phrase en français : le chat dort sur le canapé.", "Translate this sentence into French: le chat dort sur le canapé."] {
         check("hides a translation in both passes: \(answer.prefix(26))", !shown((sentence, answer), .fix) && !shown((sentence, answer), .improve))
@@ -98,5 +121,8 @@ func checkAnswers() {
     // The recognizer takes this for Hungarian because of the name.
     let named = ("ok cool, I'll ping Zsófia and get back to you 🙂", "Ok cool, I'll ping Zsófia and get back to you 🙂")
     check("a foreign name does not hide a correction", shown(named, .fix) && shown(named, .improve))
+    // And this for Spanish because of the greeting, although it is sure that the original is English.
+    let greeted = ("Hola Maria, can you confirm me the adress?", "Hola María, can you confirm the address for me?")
+    check("a foreign greeting does not hide a correction", shown(greeted, .fix) && shown(greeted, .improve))
     check("shows text without words", shown(("👍", "👍"), .improve))
 }
