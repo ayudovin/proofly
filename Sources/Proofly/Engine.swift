@@ -29,6 +29,7 @@ actor Engine {
     static var hasModel: Bool { FileManager.default.fileExists(atPath: modelPath) }
 
     private var process: Process?
+    private var quitting = false
     private var starting: Task<Void, Error>?
     private var base = URL(string: "http://127.0.0.1")!
     private let key = UUID().uuidString
@@ -48,9 +49,18 @@ actor Engine {
         try await task.value
     }
 
-    func stop() {
-        process?.terminate()
-        process = nil
+    /// Returns once the server is gone and its memory is free.
+    func stop() async {
+        guard let process else { return }
+        self.process = nil
+        process.terminate()
+        for _ in 0..<100 where process.isRunning { try? await Task.sleep(for: .milliseconds(50)) }
+    }
+
+    /// Like `stop()`, but no waiting check can start the server again.
+    func quit() async {
+        quitting = true
+        await stop()
     }
 
     func check(_ text: String, kind: CheckKind, language: Language) async throws -> String? {
@@ -92,6 +102,7 @@ actor Engine {
     }
 
     private func launch() async throws {
+        guard !quitting else { throw CancellationError() }
         // The app carries its own copy. Homebrew's is for running without the app bundle, as in `swift run`.
         let candidates = [Bundle.main.bundlePath + "/Contents/Helpers/llama-server", "/opt/homebrew/bin/llama-server"]
         guard let server = candidates.first(where: FileManager.default.isExecutableFile) else { throw EngineError.noServer }
@@ -100,13 +111,21 @@ actor Engine {
 
         let port = Self.freePort()
         base = URL(string: "http://127.0.0.1:\(port)")!
-        // The shell stops the server if the app crashes, so no orphan keeps the memory.
+        // The shell stops the server if the app crashes, so no orphan keeps the memory. It ends only after the server,
+        // which gets three seconds to stop by itself. It waits for `sleep` in the background, because a signal would otherwise wait for it too.
         let script = """
         parent=$1; shift
         "$@" & child=$!
-        trap 'kill $child; exit 0' TERM INT
-        while kill -0 $parent 2>/dev/null && kill -0 $child 2>/dev/null; do sleep 1; done
-        kill $child 2>/dev/null
+        finish() {
+            trap '' TERM INT
+            kill $child 2>/dev/null
+            for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do kill -0 $child 2>/dev/null || exit 0; sleep 0.2; done
+            kill -9 $child 2>/dev/null
+            exit 0
+        }
+        trap finish TERM INT
+        while kill -0 $parent 2>/dev/null && kill -0 $child 2>/dev/null; do sleep 1 & wait $!; done
+        finish
         """
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/sh")
@@ -128,7 +147,7 @@ actor Engine {
                (response as? HTTPURLResponse)?.statusCode == 200 { return }
             try await Task.sleep(for: .milliseconds(250))
         }
-        stop()
+        await stop()
         throw EngineError.didNotStart
     }
 

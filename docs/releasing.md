@@ -41,13 +41,17 @@ If the script is ever lost, this opens the backup:
 Raise `VERSION` and `BUILD` in `version.env`. Then, before adding the new tag:
 
 ```sh
-RELEASE_KEYCHAIN=~/proofly-release.keychain-db ./build.sh --release
+RELEASE_KEYCHAIN=~/proofly-release.keychain-db UPDATE_PUBLIC_KEY=<public update key> ./build.sh --release
 ```
+
+The public update key is in `public.txt`. Never put the private one there: it would be readable in every copy of the app.
+The build prints the feed address and the key that it put into the app.
 
 The build stops if:
 
 - `VERSION` or `BUILD` is not higher than in every release so far, that is, in every `v*` tag on `origin`;
 - `origin` cannot be reached, or does not answer within a minute;
+- `UPDATE_PUBLIC_KEY` is missing, because a release without updates could never be repaired;
 - the certificate is missing. It never falls back to an ad-hoc signature, and ignores `SIGN_IDENTITY`.
 
 The keychain locks itself after five minutes without use. If macOS asks for a password, it is the password of the backup.
@@ -56,6 +60,29 @@ The keychain locks itself after five minutes without use. If macOS asks for a pa
 All programs run with the hardened runtime. Only Proofly and `llama-server` may load libraries from other developers
 (`com.apple.security.cs.disable-library-validation`), because a self-signed certificate has no Apple team that would link them to
 their own libraries. macOS therefore does not check who signed the libraries they load.
+
+## Make the update feed
+
+Put only the update file, a disk image or a zip with Proofly inside, into a new folder. Then sign it and write `appcast.xml` next to it:
+
+```sh
+./scripts/release-keys.sh update-key <backup> |
+    ./scripts/make-feed.sh <folder> https://github.com/ayudovin/proofly/releases/download/v<version>
+```
+
+Installed copies refuse an update file or a feed that was changed after this, also if the change only adds a space. To change the feed,
+make it again. They also refuse a feed without Proofly's bundle ID, and never fall back to a weaker check, so a lost update key cannot
+be replaced through an update.
+
+## Try an update
+
+`./scripts/update-test.sh <model.gguf>` builds two versions with throwaway keys and a made-up bundle ID, and updates one to the other from
+a server on this Mac. It checks consent, focus, changed files, a paused download and an update while the model is loaded.
+`IDLE_SECONDS=120` makes it wait until nobody uses the Mac, because its windows take the focus. `WORK=<new folder>` keeps the two versions,
+and `PARTS="refuse paused"` then runs only some of the parts again.
+
+To rehearse with the real keys, build versions A and B with `UPDATE_FEED=<test address>` added to the release build, so that A looks there
+for B. Only the feed at that address decides what A finds. Do not publish these builds: they never look at the public feed.
 
 ## Keychain settings of this Mac
 

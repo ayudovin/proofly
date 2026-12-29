@@ -205,6 +205,7 @@ try? FileManager.default.removeItem(at: scratch)
 
 checkOldSettings()
 checkPermission()
+checkUpdates()
 
 print(failures == 0 ? "All checks passed" : "\(failures) failed")
 exit(failures == 0 ? 0 : 1)

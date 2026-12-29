@@ -91,6 +91,11 @@ the way. It stays until you use or close it, and new suggestions wait until then
 The menu bar icon lets you turn Proofly off, for one app or everywhere, and start it at login.
 "Try It Out…" opens a window that works without the permission.
 
+**Updates.** Proofly asks once, at its second launch, whether it may look for new versions. You can change this later with
+**Check for Updates Automatically** in the menu, or use **Check for Updates…** at any time. When there is a new version, the menu shows
+**Update Available**. Nothing is downloaded before you choose to install it. A copy that you built yourself has no updates and
+no such menu items; get the new code and build it again.
+
 A [known list](Sources/ProoflyCore/AppChoices.swift) of terminals, code editors, password managers and launchers is off by default.
 Other apps are on, including any that the list misses. To turn Proofly off for an app, switch to that app, click the Proofly icon in
 the menu bar and uncheck **Check in *app name***. The same item turns it back on. Proofly remembers your choice for each app.
@@ -98,7 +103,9 @@ the menu bar and uncheck **Check in *app name***. The same item turns it back on
 ## Privacy
 
 - The model server listens on `127.0.0.1` only and requires a random key generated at each launch.
-- The only thing Proofly downloads is the model, from Hugging Face, when you click Download. It makes no other internet requests.
+- Proofly downloads the model from Hugging Face when you click Download. If you allow update checks, it asks GitHub about once a day
+  whether there is a new version, and downloads an update when you agree. GitHub can see your IP address and Proofly's version.
+  Your text is never sent.
 - Your text is not logged or written to disk. Recent suggestions are kept in memory until you quit.
 - Fields that macOS marks as secure, such as passwords, are skipped. Known terminals, code editors and password managers are off by default;
   [turn Proofly off](#use) yourself in any other app with private text.
@@ -145,6 +152,7 @@ To avoid this, build with your own certificate: `SIGN_IDENTITY="Apple Developmen
 | `Sources/ProoflyCore/Replacement.swift`, `ClipboardLoan.swift` | Replace directly or by pasting, and keep the clipboard safe |
 | `Sources/ProoflyCore/Permission.swift`, `Sources/Proofly/Permission.swift` | Setting names and steps for each macOS version, and which apps the user allowed |
 | `Sources/Proofly/FocusedField.swift`, `FieldMonitor.swift` | Read and replace text through the Accessibility API |
+| `Sources/ProoflyCore/UpdateRules.swift`, `Sources/Proofly/Updates.swift` | When this copy may look for updates, and the menu items for them |
 | `Sources/Proofly/Popup.swift`, `AppController.swift` | Popup, menu and app state |
 
 ```sh
@@ -152,6 +160,7 @@ swift run CoreChecks                                              # logic, clipb
 ./scripts/check-build-number-test.sh                              # version and build number rules
 ./scripts/settings-copy-test.sh                                   # a small copy of the app takes over the old settings, made-up IDs
 ./scripts/release-signing-test.sh                                 # keys, backup and signing, with throwaway keys
+./scripts/update-test.sh [model.gguf]                             # update a copy with made-up IDs from a local server; its windows take the focus
 build/Proofly.app/Contents/MacOS/Proofly --check "I has a apple"   # try the model on some text
 build/Proofly.app/Contents/MacOS/Proofly --e2e                     # type, suggest and replace in Proofly's own window
 swift run Proofly --permission-check                              # where Proofly reads text and what setup says, with made-up answers from macOS
@@ -161,7 +170,7 @@ build/Proofly.app/Contents/MacOS/Proofly --paste-check             # replace in 
 **Version:** `version.env` holds the version and the build number, and nothing else sets them. Raise both for every release.
 
 **Releases:** `./build.sh --release` signs with the release certificate and stops without it. See [Releasing](docs/releasing.md).
-You do not need any certificate for an ordinary `./build.sh`.
+You do not need any certificate or key for an ordinary `./build.sh`. Without a public update key, updates are switched off.
 
 **Adding a language:** add it to `Language.enabled` in `Language.swift` and give it a few worked examples in
 `Prompts.examples`. Check the results on sentences that are not in the examples.
@@ -172,4 +181,5 @@ but not private text.
 ## License
 
 [MIT](LICENSE). The app includes [llama.cpp](https://github.com/ggml-org/llama.cpp) (MIT); `build.sh` downloads its official build
-and verifies the checksum. The model, [Qwen3.5-4B](https://huggingface.co/unsloth/Qwen3.5-4B-GGUF), has its own license (Apache 2.0).
+and verifies the checksum. It also includes [Sparkle](https://sparkle-project.org) (MIT and other open-source licenses) for updates,
+from its official build with the checksum in `Package.swift`. The model, [Qwen3.5-4B](https://huggingface.co/unsloth/Qwen3.5-4B-GGUF), has its own license (Apache 2.0).

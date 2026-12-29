@@ -32,7 +32,8 @@ stops() {  # text the output must have, name of the check, command. Standard inp
     case "$output" in *"$wanted"*) ok "$name" ;; *) fail "$name: $output" ;; esac
 }
 version() { printf 'VERSION=%s\nBUILD=%s\n' "$1" "$2" > "$dir/repo/version.env"; }
-release() { RELEASE_KEYCHAIN=$1 "$dir/repo/build.sh" --release; }
+public_key=
+release() { RELEASE_KEYCHAIN=$1 UPDATE_PUBLIC_KEY=$public_key "$dir/repo/build.sh" --release; }
 
 # Keys
 output=$(printf '%s\n' "$password" "$password" | "$keys" create "$dir/keys" 2>&1) || fail "creating keys: $output"
@@ -68,6 +69,13 @@ remove_private_home || fail "the keychain settings changed"
 stops "exactly one certificate" "a release with an empty keychain stops" release "$dir/empty.keychain-db"
 [ ! -e "$dir/repo/build" ] || fail "a refused release left an app"
 
+stops "needs the public update key" "a release without the update key stops" release "$dir/one.keychain-db"
+public_key=c2hvcnQ= stops "not a public update key" "a release with a wrong update key stops" release "$dir/one.keychain-db"
+UPDATE_FEED=http://example.com/appcast.xml public_key=$(sed -n 's/^Public update key: *//p' "$dir/keys/public.txt") \
+    stops "must start with https" "a release with an unsafe feed address stops" release "$dir/one.keychain-db"
+[ ! -e "$dir/repo/build" ] || fail "a refused release left an app"
+public_key=$(sed -n 's/^Public update key: *//p' "$dir/keys/public.txt")
+
 # Two releases, the second with a restored certificate
 "$dir/repo/build.sh" > "$dir/log" 2>&1 || { cat "$dir/log"; fail "ordinary build"; }
 mv "$dir/repo/build/Proofly.app" "$dir/adhoc.app"
@@ -88,7 +96,8 @@ ok "an ad-hoc build does not"
 codesign --verify --deep --strict "$dir/one.app" && codesign --verify --deep --strict "$dir/two.app" || fail "a signature is not valid"
 ok "both signatures are valid"
 with_exception=
-for file in "$dir/two.app/Contents/MacOS/"* "$dir/two.app/Contents/Helpers/"*; do
+sparkle=$dir/two.app/Contents/Frameworks/Sparkle.framework
+for file in "$dir/two.app/Contents/MacOS/"* "$dir/two.app/Contents/Helpers/"* "$sparkle/Versions/B/Autoupdate" "$sparkle/Versions/B/Updater.app" "$sparkle"; do
     details=$(codesign -dv "$file" 2>&1)
     case "$details" in *"flags=0x10000(runtime)"*) ;; *) fail "no hardened runtime: $file" ;; esac
     entitlements=$(codesign -d --entitlements - --xml "$file" 2>/dev/null)
@@ -100,6 +109,16 @@ done
 [ "$with_exception" = "Proofly llama-server " ] || fail "programs with the exception: $with_exception"
 ok "all programs have the hardened runtime, and only Proofly and llama-server have the exception"
 
+setting() { plutil -extract "$2" raw -o - "$1/Contents/Info.plist" 2>/dev/null; }
+[ "$(setting "$dir/two.app" SUPublicEDKey)" = "$public_key" ] && [ "$(setting "$dir/two.app" SUFeedURL)" = "https://github.com/ayudovin/proofly/releases/latest/download/appcast.xml" ] ||
+    fail "a release has no updates, or from another address"
+if grep -q "<key>SU" "$dir/adhoc.app/Contents/Info.plist"; then fail "a build without an update key has settings for updates"; fi
+[ ! -e "$sparkle/XPCServices" ] && [ ! -e "$sparkle/Versions/B/XPCServices" ] || fail "Sparkle's XPC services are in the app"
+[ "$(otool -l "$dir/two.app/Contents/MacOS/Proofly" | sed -n 's/^ *path \(.*\) (offset.*/\1/p' | sort | tr '\n' ' ')" = "/usr/lib/swift @executable_path/../Frameworks " ] ||
+    fail "Proofly looks for libraries outside of the app"
+[ -s "$dir/two.app/Contents/Resources/Sparkle-LICENSE.txt" ] || fail "Sparkle's licence is missing"
+ok "a release has the update key and the feed address, an ordinary build has neither"
+
 # Simulated systems. They only read the real settings.
 mkdir "$dir/ignores" "$dir/changes"
 printf '#!/bin/sh\nHOME="%s" exec /usr/bin/security "$@"\n' "$HOME" > "$dir/ignores/security"
@@ -110,7 +129,7 @@ PATH=$dir/ignores:$PATH stops "does not use the private keychain list" "restorin
 PATH=$dir/changes:$PATH stops "changed while this ran" "a release stops if the real settings change" release "$dir/two.keychain-db"
 [ ! -e "$dir/repo/build/Proofly.app" ] && [ ! -e "$dir/three.keychain-db" ] || fail "a stopped script left its result"
 
-RELEASE_KEYCHAIN=$dir/two.keychain-db "$dir/repo/build.sh" --release > "$dir/log" 2>&1 &
+RELEASE_KEYCHAIN=$dir/two.keychain-db UPDATE_PUBLIC_KEY=$public_key "$dir/repo/build.sh" --release > "$dir/log" 2>&1 &
 job=$!
 for _ in $(seq 100); do if compgen -G "$dir/tmp/proofly-home.*" > /dev/null; then break; fi; sleep 0.1; done
 compgen -G "$dir/tmp/proofly-home.*" > /dev/null || fail "the release did not start"
