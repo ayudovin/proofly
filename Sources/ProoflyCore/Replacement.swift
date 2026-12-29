@@ -77,8 +77,11 @@ public final class Replacement: @unchecked Sendable {
         if field.isGone { return finish(.failed) }
         if let loan {
             if clipboard.isActive(loan) { return .waiting }
-            // The user restored the clipboard. If the app still pastes, it should not replace the paragraph.
-            if clipboard.wasGivenBack(loan) { deselect() }
+            // The user restored the clipboard or copied something else. Neither a key nor a late paste of that may replace the paragraph.
+            // An app that hangs cannot move the caret yet, so try again for a while.
+            checksLeft -= 1
+            if field.selectedText() == nil, checksLeft > 0 { return .waiting }
+            deselect()
             return .failed
         }
         checksLeft -= 1

@@ -197,8 +197,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
 
     /// Keeps looking for a replacement that the app has not shown yet. After about 1.5 seconds, tells the user where the clipboard is.
     private func follow(_ replacement: Replacement, in field: FocusedField, text: String, checks: Int, notified: Bool = false) {
-        FieldMonitor.queue.asyncAfter(deadline: .now() + (checks < 60 ? 0.3 : 1)) { [weak self, monitor] in
-            let state = replacement.check()
+        FieldMonitor.queue.asyncAfter(deadline: .now() + 0.3) { [weak self, monitor, clipboard] in
+            // Later, ask the app less often. But notice quickly when the user copies something else, because the paragraph is still selected.
+            let skip = checks > 60 && checks % 3 != 0 && clipboard.isActive
+            let state = skip ? .waiting : replacement.check()
             if state == .replaced { monitor.acceptCurrentText(of: field) }
             DispatchQueue.main.async {
                 guard let self else { return }

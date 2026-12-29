@@ -10,7 +10,6 @@ public final class ClipboardLoan: @unchecked Sendable {
     private let lock = NSLock()
     private var loan: Loan?
 
-    private var givenBack: Int?
 
     private struct Loan {
         /// The pasteboard's change count after our write, so a later copy by anyone ends the loan.
@@ -41,8 +40,6 @@ public final class ClipboardLoan: @unchecked Sendable {
     public func isActive(_ id: Int) -> Bool { lock.withLock { current?.id == id } }
     /// Whether any app, which can also be a clipboard manager, has read the suggestion.
     public func wasRead(_ id: Int) -> Bool { lock.withLock { current?.id == id && current?.suggestion.wasRead == true } }
-    /// Whether the loan ended because its contents were given back, and not because of a newer copy.
-    public func wasGivenBack(_ id: Int) -> Bool { lock.withLock { givenBack == id } }
 
     /// Returns nil, leaving the clipboard alone, if its contents cannot be saved in full or are already saved for another paste.
     /// Call it from one queue only.
@@ -91,7 +88,6 @@ public final class ClipboardLoan: @unchecked Sendable {
             return item
         }
         if write(items) {
-            givenBack = loan.id
             self.loan = nil
         } else {  // keep the contents so that the user can try again
             self.loan = Loan(id: board.changeCount, saved: loan.saved, suggestion: loan.suggestion)

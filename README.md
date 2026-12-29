@@ -79,6 +79,8 @@ the menu bar and uncheck **Check in *app name***. The same item turns it back on
 - macOS does not tell Proofly whether an app has handled a paste. If the suggestion does not appear within about two seconds, it stays
   on the clipboard and Proofly offers **Restore Previous Clipboard**, also in its menu, for as long as it runs. This also happens if the
   app changes the pasted text, except for curly quotes and no-break spaces, or if you edit the pasted text right away.
+- While the app may still paste, the paragraph stays selected so that the paste can replace it. Typing then replaces it too. Once you
+  restore, or copy something else, Proofly moves the cursor behind the paragraph.
 - If you restore, or copy something else, while the app is still going to paste, the app will paste that instead. The same can happen if you
   edit the paragraph into the suggestion while waiting and a clipboard manager has already read the clipboard.
 - Quitting asks before forgetting your previous clipboard. A crash or force quit loses it.
