@@ -1,9 +1,17 @@
 #!/bin/sh
 # Builds build/Proofly.app with llama.cpp inside. Needs only the Xcode Command Line Tools.
+# The version and build number are in version.env.
+# With --release, refuses a build number that is not higher than the last release.
 # Set SIGN_IDENTITY to a code signing identity to keep the macOS permission across rebuilds.
 set -e
 cd "$(dirname "$0")"
 [ "$(uname -m)" = arm64 ] || { echo "Proofly needs a Mac with Apple silicon." >&2; exit 1; }
+case "$*" in
+    "") ;;
+    --release) ./scripts/check-build-number.sh ;;
+    *) echo "Usage: ./build.sh [--release]" >&2; exit 1 ;;
+esac
+. ./version.env
 
 # The official llama.cpp build, pinned by checksum. To update, change both values.
 LLAMA=b13368
@@ -32,21 +40,21 @@ for file in llama-server libllama-server-impl.dylib libllama-common.1.dylib libm
     codesign --force --sign "$SIGN" "$APP/Contents/Helpers/$file"
 done
 
-cat > "$APP/Contents/Info.plist" <<'P'
+cat > "$APP/Contents/Info.plist" <<P
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-<key>CFBundleIdentifier</key><string>local.proofly.app</string>
+<key>CFBundleIdentifier</key><string>io.github.ayudovin.proofly</string>
 <key>CFBundleName</key><string>Proofly</string>
 <key>CFBundleExecutable</key><string>Proofly</string>
 <key>CFBundleIconFile</key><string>AppIcon</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.2</string>
-<key>CFBundleVersion</key><string>2</string>
-<key>LSMinimumSystemVersion</key><string>14.0</string>
+<key>CFBundleShortVersionString</key><string>$VERSION</string>
+<key>CFBundleVersion</key><string>$BUILD</string>
+<key>LSMinimumSystemVersion</key><string>15.0</string>
 <key>LSUIElement</key><true/>
 </dict></plist>
 P
 codesign --force --sign "$SIGN" "$APP"
 "$APP/Contents/Helpers/llama-server" --version >/dev/null 2>&1 || { echo "The bundled llama-server does not start." >&2; exit 1; }
-echo "Built $APP"
+echo "Built $APP $VERSION ($BUILD)"

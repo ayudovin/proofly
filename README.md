@@ -9,7 +9,7 @@ This is an early version. It checks **English** only.
 
 ## Install
 
-You need a Mac with Apple silicon, macOS 14 or later, and the Xcode Command Line Tools (`xcode-select --install`).
+You need a Mac with Apple silicon, macOS 15 or later, and the Xcode Command Line Tools (`xcode-select --install`).
 Proofly has been tried only on macOS 27 with an M3 Pro. The model uses about 3 GB of memory while loaded.
 
 ```sh
@@ -29,6 +29,16 @@ On first launch, Proofly helps you with the two remaining steps:
 
 There is no ready-made download yet, because that needs an Apple Developer certificate.
 
+### Updating from 0.2 or earlier
+
+Version 0.3 has a new bundle ID, `io.github.ayudovin.proofly`, so macOS treats it as a new app. If you built Proofly yourself before:
+
+1. In the old version, turn off **Launch at Login** if it is on, then quit Proofly and replace it with the new build.
+2. Open the new version and allow access again. You can remove the old Proofly from the permission list with "−".
+3. Turn on **Launch at Login** again if you want it.
+
+Your settings are copied on the first launch, and the model is not downloaded again.
+
 ## Use
 
 Type a few words in English and pause for about a second. When a suggestion appears:
@@ -46,12 +56,17 @@ Both versions show what would change: removed words are crossed out, new ones ar
 The menu bar icon lets you turn Proofly off, for one app or everywhere, and start it at login.
 "Try It Out…" opens a window that works without the permission.
 
+A [known list](Sources/ProoflyCore/AppChoices.swift) of terminals, code editors, password managers and launchers is off by default.
+Other apps are on, including any that the list misses. To turn Proofly off for an app, switch to that app, click the Proofly icon in
+the menu bar and uncheck **Check in *app name***. The same item turns it back on. Proofly remembers your choice for each app.
+
 ## Privacy
 
 - The model server listens on `127.0.0.1` only and requires a random key generated at each launch.
 - The only thing Proofly downloads is the model, from Hugging Face, when you click Download. It makes no other internet requests.
 - Your text is not logged or written to disk. Recent suggestions are kept in memory until you quit.
-- Fields that macOS marks as secure, such as passwords, are skipped. Terminals, code editors and password managers are off by default.
+- Fields that macOS marks as secure, such as passwords, are skipped. Known terminals, code editors and password managers are off by default;
+  [turn Proofly off](#use) yourself in any other app with private text.
 - If an app ignores a direct replacement, Proofly pastes through the clipboard. What it writes there is marked as temporary for
   clipboard managers and as "this Mac only", so Universal Clipboard should not share it. Restored contents are marked the same way.
 - Your previous clipboard is kept in memory and restored once the suggestion was read and appears in the text, or that app quits.
@@ -78,7 +93,7 @@ even though the old switch still looks on. Remove Proofly from the permission li
 To avoid this, build with your own certificate: `SIGN_IDENTITY="Apple Development: …" ./build.sh`
 
 **Use another model.** Any GGUF chat model that llama.cpp supports can be tried:
-`defaults write local.proofly.app modelPath /path/to/model.gguf`
+`defaults write io.github.ayudovin.proofly modelPath /path/to/model.gguf`
 
 ## Development
 
@@ -97,6 +112,10 @@ build/Proofly.app/Contents/MacOS/Proofly --check "I has a apple"   # try the mod
 build/Proofly.app/Contents/MacOS/Proofly --e2e                     # type, suggest and replace in Proofly's own window
 build/Proofly.app/Contents/MacOS/Proofly --paste-check             # replace in a window that pastes late or never; uses a private clipboard
 ```
+
+**Version:** `version.env` holds the version and the build number, and nothing else sets them. Raise `BUILD` for every release.
+`./build.sh --release` stops if it is not higher than in every release so far, that is, in every `v*` tag on `origin`. Run it before you add the new tag.
+`./scripts/check-build-number-test.sh` tests this check.
 
 **Adding a language:** add it to `Language.enabled` in `Language.swift` and give it a few worked examples in
 `Prompts.examples`. Check the results on sentences that are not in the examples.
