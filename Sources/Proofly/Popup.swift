@@ -179,7 +179,7 @@ final class Popup {
     }
 
     func show(_ suggestion: Suggestion, near anchor: NSRect, in area: NSRect) {
-        let view = layOut(suggestion, maxHeight: PopupLayout.maxHeight(near: anchor, in: area), in: area)
+        let view = layOut(suggestion, near: anchor, in: area)
         let size: NSSize
         if isVisible, self.suggestion?.original == suggestion.original, let hosting = panel.contentView as? HostingView {
             hosting.rootView = view  // the better version arrived: keep the place the user has scrolled to
@@ -195,20 +195,19 @@ final class Popup {
         if !isPaused { panel.orderFrontRegardless() }
     }
 
-    /// Picks a width, and lets the texts scroll if the whole suggestion is still taller than `maxHeight`.
-    private func layOut(_ suggestion: Suggestion, maxHeight: CGFloat, in area: NSRect) -> SuggestionView {
+    /// Picks a width, and lets the texts scroll if the whole suggestion is still too tall.
+    private func layOut(_ suggestion: Suggestion, near anchor: NSRect, in area: NSRect) -> SuggestionView {
         func height(_ view: some View) -> CGFloat { NSHostingView(rootView: view).fittingSize.height }
         var view = SuggestionView(suggestion: suggestion, apply: apply, dismiss: dismiss)
-        var total: CGFloat = 0
-        view.width = PopupLayout.width(maxHeight: maxHeight, in: area) { width in
+        let fit = PopupLayout.fit(near: anchor, in: area) { width in
             view.width = width
-            total = height(view)
-            return total
+            return height(view)
         }
-        guard total > maxHeight else { return view }
+        view.width = fit.width
+        guard fit.needed > fit.maxHeight else { return view }
         let kinds = Array(view.texts.keys)
         let needs = kinds.map { height(view.texts[$0]!.fixedSize(horizontal: false, vertical: true).frame(width: view.textWidth)) }
-        let room = maxHeight - (total - needs.reduce(0, +))
+        let room = fit.maxHeight - (fit.needed - needs.reduce(0, +))
         for (index, given) in PopupLayout.share(room, between: needs).enumerated() where given < needs[index] {
             view.limits[kinds[index]] = given.rounded(.down)
         }
