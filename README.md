@@ -49,7 +49,7 @@ macOS 27.3 and later then ask how much Proofly may do:
 
 macOS does not tell Proofly which apps you chose. If the setup window says "Check the apps you chose", open one of them.
 The separate **Accessibility** list in 27.3 is only for apps such as screen readers.
-If you allowed Proofly before updating to 27.3, you should not need to do anything. This has not been tested yet.
+If you allowed Proofly before updating to 27.3, you should not need to do anything: Proofly 0.3 kept its access in an update from 27.0.1 to 27.3.1.
 
 There is no ready-made download yet, because that needs an Apple Developer certificate.
 
