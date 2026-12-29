@@ -113,7 +113,9 @@ actor Engine {
         process.arguments = ["-c", script, "proofly", "\(ProcessInfo.processInfo.processIdentifier)",
                              server, "-m", model, "--host", "127.0.0.1", "--port", "\(port)",
                              "-c", "8192", "-np", "2", "-ngl", "99", "--no-ui", "--offline",
-                             "--reasoning", "off", "--sleep-idle-seconds", "900"]
+                             "--reasoning", "off", "--sleep-idle-seconds", "300",
+                             // Old prompts would otherwise take up to 8 GB. Each slot still reuses its own last prompt.
+                             "--cache-ram", "0"]
         process.environment = ["LLAMA_API_KEY": key, "HOME": NSHomeDirectory(), "PATH": "/usr/bin:/bin"]
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice

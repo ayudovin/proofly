@@ -129,6 +129,16 @@ enum PasteCheck {
             text.curlyQuotes = false
             await scenario("pastes after 1 s, but the user has typed the suggestion", delay: 1, wait: 2.8, field: fixed + fixed, clipboard: "OLD", notice: false,
                            afterOneSecond: { text.insertText(fixed, replacementRange: text.selectedRange()) })
+            // The user copies something else after a second, and types a second later.
+            func copyThen(_ key: String) {
+                board.clearContents()
+                board.setString("COPIED", forType: .string)
+                if !key.isEmpty { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { text.insertText(key, replacementRange: text.selectedRange()) } }
+            }
+            await scenario("never pastes, user copies something else and types", delay: nil, wait: 3, field: original + "!", clipboard: "COPIED", notice: true,
+                           afterOneSecond: { copyThen("!") })
+            await scenario("pastes after 1.5 s, but the user has copied something else", delay: 1.5, wait: 3, field: original + "COPIED", clipboard: "COPIED",
+                           notice: true, afterOneSecond: { copyThen("") })
             await scenario("clipboard cannot be saved, and the user types on", delay: 0, broken: true, wait: 3, field: original + "!", clipboard: "OLD", notice: true,
                            afterOneSecond: { text.insertText("!", replacementRange: text.selectedRange()) }) {
                 if let screenshot { try? controller.popup.snapshot()?.write(to: URL(fileURLWithPath: screenshot + ".failure.png")) }

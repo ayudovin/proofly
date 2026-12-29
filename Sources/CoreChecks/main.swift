@@ -50,7 +50,7 @@ for area in areas {
     for x in stride(from: area.minX - 20, through: area.maxX + 20, by: 40) {
         for y in stride(from: area.minY - 20, through: area.maxY + 20, by: 20) {
             let anchor = CGRect(x: x, y: y, width: 7, height: 17)
-            let most = PopupLayout.maxHeight(near: anchor, in: area)
+            let most = PopupLayout.fit(near: anchor, in: area) { _ in 2000 }.maxHeight
             tallEnough = tallEnough && most >= 240
             for height in [60, 240, most] {
                 let frame = PopupLayout.frame(size: CGSize(width: 620, height: height), near: anchor, in: area)
@@ -65,17 +65,60 @@ check("popup does not cover the line being typed", uncovered)
 check("popup always has room to read", tallEnough)
 let tiny = CGRect(x: 0, y: 0, width: 300, height: 200)
 check("popup shrinks to a tiny display", tiny.contains(PopupLayout.frame(size: CGSize(width: 620, height: 900), near: tiny, in: tiny))
-    && PopupLayout.width(maxHeight: 200, in: tiny) { _ in 900 } == 300 && PopupLayout.maxHeight(near: tiny, in: tiny) == 200)
+    && PopupLayout.fit(near: tiny, in: tiny) { _ in 900 } == .init(width: 300, needed: 900, maxHeight: 200))
 let field = CGRect(x: 100, y: 60, width: 1300, height: 820)
-check("popup uses the whole screen height over a large text field", PopupLayout.maxHeight(near: field, in: areas[0]) == areas[0].height
+check("popup uses the whole screen height over a large text field", PopupLayout.fit(near: field, in: areas[0]) { _ in 700 }.maxHeight == areas[0].height
     && areas[0].contains(PopupLayout.frame(size: CGSize(width: 620, height: 700), near: field, in: areas[0])))
-check("popup widens only for long text", PopupLayout.width(maxHeight: 900, in: areas[0]) { _ in 100 } == 380
-    && PopupLayout.width(maxHeight: 900, in: areas[0]) { 200_000 / $0 } == 500 && PopupLayout.width(maxHeight: 900, in: areas[0]) { _ in 800 } == 620)
+
+/// The popup for a text that needs these heights at the three widths, near a field with this much room below it and less above.
+func popup(needing heights: [CGFloat], room: CGFloat, in area: CGRect) -> (fit: PopupLayout.Fit, covers: Bool) {
+    let field = CGRect(x: area.minX + 200, y: area.minY + room + 8, width: 500, height: area.height - room - 16 - min(room, 100))
+    let fit = PopupLayout.fit(near: field, in: area) { heights[PopupLayout.widths.firstIndex(of: $0)!] }
+    let size = CGSize(width: fit.width, height: min(fit.needed, fit.maxHeight))
+    return (fit, PopupLayout.frame(size: size, near: field, in: area).intersects(field))
+}
+let halfway = CGRect(x: 262, y: 228, width: 500, height: 120)  // issue 18: 212 pt free below and above
+let beside = PopupLayout.fit(near: halfway, in: areas[1]) { [380: 258, 500: 210, 620: 178][$0]! }
+check("popup gets wider to fit beside a text field", beside == .init(width: 500, needed: 210, maxHeight: 212)
+    && !PopupLayout.frame(size: CGSize(width: 500, height: 210), near: halfway, in: areas[1]).intersects(halfway))
+check("popup gets wider beside a tall text field", [215, 230, 239.5].allSatisfy {
+    let result = popup(needing: [258, 210, 178], room: $0, in: areas[0])
+    return result.fit.width == 500 && !result.covers
+})
+check("popup covers a text field only if no width fits", popup(needing: [300, 250, 215], room: 215, in: areas[0]).fit.width == 620
+    && !popup(needing: [300, 250, 215], room: 215, in: areas[0]).covers
+    && popup(needing: [300, 250, 216], room: 215, in: areas[0]) == (.init(width: 380, needed: 300, maxHeight: 930), true))
+check("popup scrolls beside a text field if there is enough room", popup(needing: [900, 800, 700], room: 240, in: areas[0]) == (.init(width: 620, needed: 700, maxHeight: 240), false))
+let line = CGRect(x: 300, y: 930, width: 7, height: 17)
+check("popup widens only for long text", PopupLayout.fit(near: line, in: areas[0]) { _ in 100 }.width == 380
+    && PopupLayout.fit(near: line, in: areas[0]) { 200_000 / $0 }.width == 500 && PopupLayout.fit(near: line, in: areas[0]) { _ in 800 }.width == 620)
 check("short text is shown whole, long text gets the rest", PopupLayout.share(300, between: [50, 600]) == [50, 250]
     && PopupLayout.share(300, between: [600, 400]) == [150, 150] && PopupLayout.share(300, between: [100, 200]) == [100, 200])
 let displays = [CGRect(x: 0, y: 0, width: 1512, height: 982), CGRect(x: 1512, y: 0, width: 1920, height: 1080)]
 check("finds the display, also for an empty rectangle", PopupLayout.screen(for: CGRect(x: 2000, y: 500, width: 0, height: 0), in: displays) == 1
     && PopupLayout.screen(for: CGRect(x: 40, y: -30, width: 5, height: 10), in: displays) == 0 && PopupLayout.screen(for: .zero, in: []) == nil)
+
+// What the popup shows: suggestions, and notices about a replacement.
+var queue = PopupQueue<String, String>()
+check("takes no shortcut while nothing is shown", queue.shortcuts.isEmpty)
+queue.set("suggestion")
+check("a suggestion takes all shortcuts", queue.shortcuts == [.fix, .improve, .dismiss])
+queue.add("copy 1")
+check("a notice comes before a suggestion and takes only its close shortcut", queue.notice == "copy 1" && queue.shortcuts == [.dismiss])
+queue.set("newer")
+queue.add("copy 2")
+queue.add("restore", first: true)
+check("notices are not replaced, and restoring comes first", queue.notices == ["restore", "copy 1", "copy 2"])
+queue.removeNotices { $0 == "restore" }
+queue.closeNotice()
+check("closing a notice shows the next one", queue.notice == "copy 2" && queue.suggestion == "newer")
+queue.closeNotice()
+check("closing the last notice shows the newest suggestion", queue.notice == nil && queue.suggestion == "newer" && queue.shortcuts.count == 3)
+queue.add("copy 3")
+queue.set(nil)
+queue.closeNotice()
+queue.closeNotice()
+check("an outdated suggestion does not come back", queue.suggestion == nil && queue.shortcuts.isEmpty)
 
 check("detects English", Language.detect("The meeting starts at five tomorrow") == .english)
 check("detects misspelled English", Language.detect("I has went to teh store yestarday") == .english)
