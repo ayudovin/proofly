@@ -10,7 +10,10 @@ This is an early version. It checks **English** only.
 ## Install
 
 You need a Mac with Apple silicon, macOS 15 or later, and the Xcode Command Line Tools (`xcode-select --install`).
-Proofly has been tried only on macOS 27 with an M3 Pro. The model uses about 3 GB of memory while loaded.
+Proofly has been tried only on macOS 27 with an M3 Pro.
+
+While you write, the model needs about 3.6 GB of memory: the 2.7 GB model file and up to 0.9 GB of working memory.
+After 5 minutes without a check it goes to sleep and keeps about 0.4 GB. The first suggestion after that takes two to three seconds.
 
 ```sh
 git clone https://github.com/ayudovin/Proofly.git
@@ -68,11 +71,14 @@ Type a few words in English and pause for about a second. When a suggestion appe
 | --- | --- |
 | `⌃⌥F` | Fix mistakes |
 | `⌃⌥G` | Use better version |
-| `⌃⌥⌫` | Dismiss |
+| `⌃⌥⌫` | Dismiss the suggestion, or close a notice |
 
 Both versions show what would change: removed words are crossed out, new ones are green. Scroll inside the popup if a long suggestion does not fit:
 
 <img src="docs/popup-long.png" width="620" alt="Proofly popup with a long suggestion: the better version scrolls and all buttons stay visible">
+
+If Proofly cannot confirm a replacement, a notice offers **Copy Suggestion** or **Restore Previous Clipboard**. Drag the notice if it is in
+the way. It stays until you use or close it, and new suggestions wait until then.
 
 The menu bar icon lets you turn Proofly off, for one app or everywhere, and start it at login.
 "Try It Out…" opens a window that works without the permission.
@@ -100,6 +106,8 @@ the menu bar and uncheck **Check in *app name***. The same item turns it back on
 - macOS does not tell Proofly whether an app has handled a paste. If the suggestion does not appear within about two seconds, it stays
   on the clipboard and Proofly offers **Restore Previous Clipboard**, also in its menu, for as long as it runs. This also happens if the
   app changes the pasted text, except for curly quotes and no-break spaces, or if you edit the pasted text right away.
+- While the app may still paste, the paragraph stays selected so that the paste can replace it. Typing then replaces it too. Once you
+  restore, or copy something else, Proofly moves the cursor behind the paragraph.
 - If you restore, or copy something else, while the app is still going to paste, the app will paste that instead. The same can happen if you
   edit the paragraph into the suggestion while waiting and a clipboard manager has already read the clipboard.
 - Quitting asks before forgetting your previous clipboard. A crash or force quit loses it.
