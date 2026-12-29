@@ -129,7 +129,7 @@ To avoid this, build with your own certificate: `SIGN_IDENTITY="Apple Developmen
 swift run CoreChecks                                              # logic, clipboard and download checks, no model needed
 build/Proofly.app/Contents/MacOS/Proofly --check "I has a apple"   # try the model on some text
 build/Proofly.app/Contents/MacOS/Proofly --e2e                     # type, suggest and replace in Proofly's own window
-build/Proofly.app/Contents/MacOS/Proofly --permission-check        # in which apps text is read; needs no permission
+swift run Proofly --permission-check                              # in which apps Proofly reads text, with made-up answers from macOS
 build/Proofly.app/Contents/MacOS/Proofly --paste-check             # replace in a window that pastes late or never; uses a private clipboard
 ```
 
