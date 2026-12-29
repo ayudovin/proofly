@@ -119,6 +119,29 @@ if grep -q "<key>SU" "$dir/adhoc.app/Contents/Info.plist"; then fail "a build wi
 [ -s "$dir/two.app/Contents/Resources/Sparkle-LICENSE.txt" ] || fail "Sparkle's licence is missing"
 ok "a release has the update key and the feed address, an ordinary build has neither"
 
+# The disk image
+image=$dir/repo/scripts/make-disk-image.sh
+disks_before=$(hdiutil info | grep -c '^/dev/' || true)
+stops "not signed with the release certificate" "an ad-hoc build gets no disk image" "$image" "$dir/adhoc.app" "$dir/adhoc.dmg"
+cp -R "$dir/two.app" "$dir/changed.app"
+echo x >> "$dir/changed.app/Contents/Resources/AppIcon.icns"
+stops "sealed resource" "a changed app gets no disk image" "$image" "$dir/changed.app" "$dir/changed.dmg"
+[ ! -e "$dir/adhoc.dmg" ] && [ ! -e "$dir/changed.dmg" ] || fail "a refused app left a disk image"
+"$image" "$dir/two.app" "$dir/Proofly.dmg" > "$dir/log" 2>&1 || { cat "$dir/log"; fail "disk image"; }
+sum=$(shasum "$dir/Proofly.dmg")
+stops "already exists" "an existing disk image is not replaced" "$image" "$dir/one.app" "$dir/Proofly.dmg"
+[ "$sum" = "$(shasum "$dir/Proofly.dmg")" ] || fail "the disk image changed"
+mkdir "$dir/open"
+hdiutil attach -quiet -readonly -nobrowse -noautoopen -mountpoint "$dir/open" "$dir/Proofly.dmg"
+contents=$(ls -A "$dir/open" | tr '\n' ' ') shortcut=$(readlink "$dir/open/Applications" || true)
+code_hash() { codesign -dvvv "$1" 2>&1 | sed -n 's/^CDHash=//p'; }
+same=; if codesign --verify --deep --strict "$dir/open/Proofly.app" && [ "$(code_hash "$dir/open/Proofly.app")" = "$(code_hash "$dir/two.app")" ]; then same=1; fi
+hdiutil detach -quiet "$dir/open" || { sleep 2; hdiutil detach -quiet -force "$dir/open"; } || fail "the disk image cannot be closed"
+[ "$contents" = "Applications Proofly.app " ] && [ "$shortcut" = /Applications ] || fail "the disk image has: $contents, and the shortcut leads to $shortcut"
+[ -n "$same" ] || fail "the app in the disk image is not the release"
+[ "$disks_before" = "$(hdiutil info | grep -c '^/dev/' || true)" ] || fail "a disk image is still open"
+ok "the disk image has only the release and the shortcut to Applications, and opens and closes"
+
 # Simulated systems. They only read the real settings.
 mkdir "$dir/ignores" "$dir/changes"
 printf '#!/bin/sh\nHOME="%s" exec /usr/bin/security "$@"\n' "$HOME" > "$dir/ignores/security"

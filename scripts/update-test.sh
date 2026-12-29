@@ -6,13 +6,14 @@
 # Makes its own keys, server, settings and bundle ID, and installs only in its own temporary folder. No key is left behind.
 # It cannot find, quit or replace another copy of Proofly, because Sparkle looks for the bundle ID and the path of the copy it runs in.
 # Its windows take the focus. Set IDLE_SECONDS=120 to wait until nobody has used the Mac for that long, and to stop when someone does.
-# Set WORK to a new folder to keep the two versions there, and PARTS to run only some of: consent focus refuse paused model.
+# Set WORK to a new folder to keep the two versions there, and PARTS to run only some of: place consent focus refuse paused model.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 model=${1-}
 [ -z "$model" ] || [ -f "$model" ] || { echo "There is no model at $model." >&2; exit 1; }
-PARTS=${PARTS:-consent focus refuse paused model}
-dir=$(mktemp -d)
+PARTS=${PARTS:-place consent focus refuse paused model}
+# Not in a folder for temporary files, where Proofly warns at each launch.
+dir=$(mktemp -d ~/Library/Caches/proofly-update-test.XXXXXX)
 dir=$(cd "$dir" && pwd -P)
 work=${WORK:-$dir/work}
 fail() { echo "FAIL $1"; [ ! -f "$dir/app.log" ] || tail -15 "$dir/app.log"; exit 1; }
@@ -61,7 +62,7 @@ if [ ! -f "$work/id" ]; then
         mkdir "$work/$name"
         mv "$work/repo/build/Proofly.app" "$work/$name/"
     done
-    hdiutil create -quiet -volname "$id" -srcfolder "$work/B" -format UDZO "$work/www/Proofly.dmg"
+    "$work/repo/scripts/make-disk-image.sh" "$work/B/Proofly.app" "$work/www/Proofly.dmg" > "$dir/build.log" 2>&1 || { cat "$dir/build.log"; fail "making the disk image"; }
     mkdir "$work/feed"
     ln "$work/www/Proofly.dmg" "$work/feed/"
     printf '%s\n' "$password" | "$keys" update-key "$work/keys/proofly-release-keys.backup" |
@@ -82,8 +83,16 @@ oldest=$(defaults read "$work/B/Proofly.app/Contents/Info" LSMinimumSystemVersio
 # --- Running a copy
 
 app=$dir/Applications/Proofly.app
-mine() { pgrep -f "^$dir/Applications/Proofly.app/$1" || true; }
-others() { ps -axo pid=,comm= | grep '/Contents/MacOS/Proofly$' | grep -vF "$dir" || true; }
+temporary=$(mktemp -d)
+temporary=$(cd "$temporary" && pwd -P)
+mine() { pgrep -f "^($dir|$temporary)/.*Proofly.app/$1" || true; }
+others() { ps -axo pid=,comm= | grep '/Contents/MacOS/Proofly$' | grep -vF -e "$dir" -e "$temporary" || true; }
+disks=()
+close_disks() {
+    local disk
+    for disk in ${disks[@]+"${disks[@]}"}; do hdiutil detach -quiet "$disk" || hdiutil detach -quiet -force "$disk" || return 1; done
+    disks=()
+}
 idle() { echo $(($(ioreg -c IOHIDSystem -d 4 -r | sed -n 's/.*"HIDIdleTime" = \([0-9]*\)$/\1/p' | head -1) / 1000000000)); }
 server= watcher=
 forget() {  # settings and caches of the test ID only
@@ -96,7 +105,8 @@ clean() {
     [ -z "$server" ] || kill "$server" 2>/dev/null || true
     /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -u "$app" > /dev/null 2>&1 || true
     forget "$id"; forget "$id-old"
-    rm -rf "$dir"
+    close_disks || { echo "FAIL a disk image is still open: ${disks[*]}"; exit 1; }
+    rm -rf "$dir" "$temporary"
 }
 stop_app() {
     local pids; pids="$(mine '') $(pgrep -f "Caches/$id/" || true)"
@@ -189,6 +199,34 @@ print("     sent:", request["request"], request["headers"])
 P
 }
 part() { case " $PARTS " in *" $1 "*) ;; *) return 1 ;; esac; }
+
+# --- The place it runs in
+
+if part place; then
+    fresh; launch; sleep 1; tell windows
+    [ "$answer" = "" ] || fail "a window at launch in a normal folder: $answer"
+    quit
+    ok "no warning in a normal folder"
+    installed_app=$app
+    # macOS makes the third place only for a downloaded app that Apple checked or the user approved, so this one only has the same kind of path.
+    mkdir -p "$dir/Disk" "$temporary/AppTranslocation/0/d"
+    for place in "$dir/Disk" "$temporary/AppTranslocation/0/d" "$temporary"; do
+        if [ "$place" = "$temporary" ]; then cp -R "$work/B/Proofly.app" "$place/"
+        else hdiutil attach -quiet -readonly -nobrowse -noautoopen -mountpoint "$place" "$work/www/Proofly.dmg"; disks+=("$place"); fi
+        app=$place/Proofly.app
+        launch 0.92
+        until_true 10 shows "Move Proofly to Applications" || fail "no warning in $place: $answer"
+        press "Quit Proofly"; until_true 10 gone || fail "Quit Proofly does not quit"
+        launch 0.92
+        press "Continue Anyway"; sleep 1; tell windows
+        [ "$answer" = "" ] || fail "the warning stays open: $answer"
+        offers "Check Text" || fail "Proofly does not go on after the warning: $answer"
+        quit
+        ok "warns in ${place/#$dir/a disk image:}"
+    done
+    app=$installed_app
+    close_disks || fail "the disk image cannot be closed"
+fi
 
 # --- Consent
 
