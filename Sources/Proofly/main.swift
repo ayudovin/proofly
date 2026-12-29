@@ -3,6 +3,8 @@ import SwiftUI
 import ProoflyCore
 
 let arguments = Array(CommandLine.arguments.dropFirst())
+// Before anything reads the settings. There is no bundle ID in `swift run`.
+if let id = Bundle.main.bundleIdentifier { OldSettings.copyOnce(to: .standard, domain: id) }
 if arguments.first == "--check" {
     let engine = Engine()
     Task {
