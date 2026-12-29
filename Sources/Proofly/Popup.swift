@@ -97,7 +97,7 @@ private struct SuggestionSection<Accept: View>: View {
     let limit: CGFloat?
     @ViewBuilder let accept: Accept
     /// Written without `@State`: in the macOS 27 SDK that is a macro, and the Command Line Tools lack its plugin.
-    private let seenEnd = State(initialValue: false)
+    private let bottom = State(initialValue: CGFloat.infinity)
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -109,13 +109,13 @@ private struct SuggestionSection<Accept: View>: View {
                 }
                 .coordinateSpace(name: "scroll")
                 .frame(height: limit)
-                .onPreferenceChange(TextBottom.self) { seenEnd.wrappedValue = $0 <= limit + 2 }
+                .onPreferenceChange(TextBottom.self) { bottom.wrappedValue = $0 }
             } else {
                 wrapped
             }
             HStack {
                 accept
-                if limit != nil, !seenEnd.wrappedValue {
+                if let limit, bottom.wrappedValue > limit + 2 {
                     Spacer()
                     // Scroll bars are usually hidden, so say that there is more.
                     Label("Scroll to read the rest", systemImage: "arrow.down").font(.system(size: 11)).foregroundStyle(.secondary)

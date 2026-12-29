@@ -66,6 +66,9 @@ check("popup always has room to read", tallEnough)
 let tiny = CGRect(x: 0, y: 0, width: 300, height: 200)
 check("popup shrinks to a tiny display", tiny.contains(PopupLayout.frame(size: CGSize(width: 620, height: 900), near: tiny, in: tiny))
     && PopupLayout.width(maxHeight: 200, in: tiny) { _ in 900 } == 300 && PopupLayout.maxHeight(near: tiny, in: tiny) == 200)
+let field = CGRect(x: 100, y: 60, width: 1300, height: 820)
+check("popup uses the whole screen height over a large text field", PopupLayout.maxHeight(near: field, in: areas[0]) == areas[0].height
+    && areas[0].contains(PopupLayout.frame(size: CGSize(width: 620, height: 700), near: field, in: areas[0])))
 check("popup widens only for long text", PopupLayout.width(maxHeight: 900, in: areas[0]) { _ in 100 } == 380
     && PopupLayout.width(maxHeight: 900, in: areas[0]) { 200_000 / $0 } == 500 && PopupLayout.width(maxHeight: 900, in: areas[0]) { _ in 800 } == 620)
 check("short text is shown whole, long text gets the rest", PopupLayout.share(300, between: [50, 600]) == [50, 250]
