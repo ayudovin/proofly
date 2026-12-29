@@ -10,7 +10,10 @@ This is an early version. It checks **English** only.
 ## Install
 
 You need a Mac with Apple silicon, macOS 14 or later, and the Xcode Command Line Tools (`xcode-select --install`).
-Proofly has been tried only on macOS 27 with an M3 Pro. The model uses about 3 GB of memory while loaded.
+Proofly has been tried only on macOS 27 with an M3 Pro.
+
+While you write, the model needs about 3.6 GB of memory: the 2.7 GB model file and up to 0.9 GB of working memory.
+After 5 minutes without a check it goes to sleep and keeps about 0.4 GB. The first suggestion after that takes about two seconds.
 
 ```sh
 git clone https://github.com/ayudovin/Proofly.git
