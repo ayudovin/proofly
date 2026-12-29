@@ -28,14 +28,14 @@ case "$*" in
         RELEASE=1
         ./scripts/check-build-number.sh
         [ -f "$RELEASE_KEYCHAIN" ] || { echo "A release build needs the release certificate. Set RELEASE_KEYCHAIN to its keychain file, see docs/releasing.md." >&2; exit 1; }
-        # A release that cannot update itself could never be repaired.
-        [ -n "$UPDATE_PUBLIC_KEY" ] || { echo "A release build needs the public update key in UPDATE_PUBLIC_KEY, see docs/releasing.md." >&2; exit 1; }
         # The certificate is self-signed, so macOS lists it as not trusted. That is expected.
         SIGN=$(security find-identity -p codesigning "$RELEASE_KEYCHAIN" | sed -n 's/^ *[0-9]*) \([0-9A-F]*\) "Proofly Release".*/\1/p' | sort -u)
         case "$SIGN" in
             ????????????????????????????????????????) ;;
             *) echo "$RELEASE_KEYCHAIN must hold exactly one certificate named Proofly Release with its key." >&2; exit 1 ;;
         esac
+        # A release that cannot update itself could never be repaired.
+        [ -n "$UPDATE_PUBLIC_KEY" ] || { echo "A release build needs the public update key in UPDATE_PUBLIC_KEY, see docs/releasing.md." >&2; exit 1; }
         # On macOS 15 and 26, codesign also needs the keychain in a search list. It gets a private one.
         . ./scripts/private-keychain-home.sh
         UNFINISHED=
