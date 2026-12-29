@@ -3,12 +3,14 @@ import Network
 
 /// A tiny local HTTP server for download checks.
 final class TestServer: @unchecked Sendable {
+    /// `cutShort` closes the connection right after sending half, `stall` sends half and waits for `cut()`.
     enum Mode { case ranges, noRanges, cutShort, stall, missing }
     var mode = Mode.ranges
     private(set) var requests: [String] = []
     private let body: Data
     private let listener: NWListener
     private let queue = DispatchQueue(label: "test-server")
+    private var stalled: [NWConnection] = []
     var url: URL { URL(string: "http://127.0.0.1:\(listener.port!.rawValue)/model")! }
 
     init(body: Data) async throws {
@@ -21,6 +23,18 @@ final class TestServer: @unchecked Sendable {
             listener.stateUpdateHandler = { if case .ready = $0 { ready.resume() } }
             listener.start(queue: queue)
         }
+    }
+
+    /// Breaks the stalled connections.
+    func cut() {
+        queue.sync {
+            stalled.forEach(close)
+            stalled = []
+        }
+    }
+
+    private func close(_ connection: NWConnection) {
+        connection.send(content: nil, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { _ in connection.cancel() })
     }
 
     private func serve(_ connection: NWConnection) {
@@ -37,10 +51,11 @@ final class TestServer: @unchecked Sendable {
             }
             let head = "HTTP/1.1 \(status)\r\nContent-Length: \(content.count)\r\n\(extra)Connection: close\r\n\r\n"
             let partial = mode == .cutShort || mode == .stall
-            let stalled = mode == .stall
+            if mode == .stall { stalled.append(connection) }
+            let closes = mode != .stall
             let sent = partial ? content.prefix(content.count / 2) : content
-            connection.send(content: Data(head.utf8) + sent, completion: .contentProcessed { _ in
-                if !stalled { connection.send(content: nil, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { _ in connection.cancel() }) }
+            connection.send(content: Data(head.utf8) + sent, completion: .contentProcessed { [self] _ in
+                if closes { close(connection) }
             })
         }
     }
