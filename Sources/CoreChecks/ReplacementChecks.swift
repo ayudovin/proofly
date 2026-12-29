@@ -31,6 +31,7 @@ private final class FakeApp: ReplaceableField {
     }
     func currentText() -> String? { answers ? text : nil }
     func selectedText() -> String? {
+        guard answers else { return nil }
         selectedTextReads += 1
         if selectedTextReads == 2 { beforePaste() }
         return (text as NSString).substring(with: selection)
@@ -224,6 +225,43 @@ func checkReplacement() {
     (app, clipboard, job) = setUp()
     app.beforePaste = { [unowned app] in app.insert(new) }
     check("notices a direct replacement that lands just before pasting", job.start() == .replaced && hasOld)
+
+    // The user copies something else while the app may still paste.
+    func copyLater() {
+        board.clearContents()
+        board.setString("COPIED LATER", forType: .string)
+    }
+    (app, clipboard, job) = setUp()
+    _ = job.start()
+    copyLater()
+    var ended = job.check()
+    app.insert("!")
+    check("never pastes, user copies: the next key does not replace the paragraph", ended == .failed && app.text == "First.\n\(old)!\nLast.")
+    (app, clipboard, job) = setUp()
+    app.pasteDelay = 5
+    _ = job.start()
+    copyLater()
+    ended = job.check()
+    app.wait(10)
+    check("pastes after the user copied: keeps the paragraph and never gets the old contents",
+          ended == .failed && app.text == "First.\n\(old)COPIED LATER\nLast." && board.string(forType: .string) == "COPIED LATER")
+    (app, clipboard, job) = setUp()
+    app.freezeOnPaste = true
+    _ = job.start()
+    copyLater()
+    check("app hangs, user copies: waits for the app", job.check() == .waiting)
+    app.answers = true
+    check("and deselects once it recovers", job.check() == .failed && caretBehind)
+    (app, clipboard, job) = setUp()
+    app.freezeOnPaste = true
+    _ = job.start()
+    copyLater()
+    check("and gives up if it never does", poll(job, app, seconds: 60) == .failed)
+    (app, clipboard, job) = setUp()
+    _ = job.start()
+    app.selection = NSRange(location: 3, length: 2)
+    copyLater()
+    check("leaves another selection alone", job.check() == .failed && app.selection == NSRange(location: 3, length: 2))
 
     // This Mac only.
     fill()
