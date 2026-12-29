@@ -1,3 +1,4 @@
+import CoreGraphics
 import CryptoKit
 import Foundation
 import ProoflyCore
@@ -34,6 +35,47 @@ func rebuild(_ parts: [DiffPart], old: Bool) -> String {
 let pairs = [("I has went to store", "I went to the store"), ("a b c", "a b c"), ("their going", "they're going."), ("", "x"), ("foo bar baz", "one two baz")]
 check("diff rebuilds both sides", pairs.allSatisfy { rebuild(WordDiff.parts(from: $0.0, to: $0.1), old: true) == $0.0 && rebuild(WordDiff.parts(from: $0.0, to: $0.1), old: false) == $0.1 })
 check("diff of equal text has no changes", WordDiff.parts(from: "a b", to: "a b") == [.same("a b")])
+
+let typed = String(repeating: "I am working in this company since 5 years and we was planning a report. ", count: 17).prefix(1190)
+let better = typed.replacingOccurrences(of: "am working in this company since 5", with: "have worked at this company for five").replacingOccurrences(of: "was planning", with: "planned")
+let changes = WordDiff.parts(from: String(typed), to: better)
+check("diff of a long better version rebuilds both sides", rebuild(changes, old: true) == typed && rebuild(changes, old: false) == better)
+check("diff highlights every change in a better version", changes.filter { $0 == .added("planned") }.count == better.components(separatedBy: "planned").count - 1
+    && changes.contains(.removed("was planning")) && changes.contains(.added("for five")))
+
+// Popup layout, on a normal, a small and a second display.
+let areas = [CGRect(x: 8, y: 8, width: 1496, height: 930), CGRect(x: 8, y: 8, width: 1008, height: 560), CGRect(x: -1912, y: 208, width: 1264, height: 640)]
+var inside = true, uncovered = true, tallEnough = true
+for area in areas {
+    for x in stride(from: area.minX - 20, through: area.maxX + 20, by: 40) {
+        for y in stride(from: area.minY - 20, through: area.maxY + 20, by: 20) {
+            let anchor = CGRect(x: x, y: y, width: 7, height: 17)
+            let most = PopupLayout.maxHeight(near: anchor, in: area)
+            tallEnough = tallEnough && most >= 240
+            for height in [60, 240, most] {
+                let frame = PopupLayout.frame(size: CGSize(width: 620, height: height), near: anchor, in: area)
+                inside = inside && area.contains(frame) && frame.height == height
+                uncovered = uncovered && !frame.intersects(anchor)
+            }
+        }
+    }
+}
+check("popup stays on screen near every edge", inside)
+check("popup does not cover the line being typed", uncovered)
+check("popup always has room to read", tallEnough)
+let tiny = CGRect(x: 0, y: 0, width: 300, height: 200)
+check("popup shrinks to a tiny display", tiny.contains(PopupLayout.frame(size: CGSize(width: 620, height: 900), near: tiny, in: tiny))
+    && PopupLayout.width(maxHeight: 200, in: tiny) { _ in 900 } == 300 && PopupLayout.maxHeight(near: tiny, in: tiny) == 200)
+let field = CGRect(x: 100, y: 60, width: 1300, height: 820)
+check("popup uses the whole screen height over a large text field", PopupLayout.maxHeight(near: field, in: areas[0]) == areas[0].height
+    && areas[0].contains(PopupLayout.frame(size: CGSize(width: 620, height: 700), near: field, in: areas[0])))
+check("popup widens only for long text", PopupLayout.width(maxHeight: 900, in: areas[0]) { _ in 100 } == 380
+    && PopupLayout.width(maxHeight: 900, in: areas[0]) { 200_000 / $0 } == 500 && PopupLayout.width(maxHeight: 900, in: areas[0]) { _ in 800 } == 620)
+check("short text is shown whole, long text gets the rest", PopupLayout.share(300, between: [50, 600]) == [50, 250]
+    && PopupLayout.share(300, between: [600, 400]) == [150, 150] && PopupLayout.share(300, between: [100, 200]) == [100, 200])
+let displays = [CGRect(x: 0, y: 0, width: 1512, height: 982), CGRect(x: 1512, y: 0, width: 1920, height: 1080)]
+check("finds the display, also for an empty rectangle", PopupLayout.screen(for: CGRect(x: 2000, y: 500, width: 0, height: 0), in: displays) == 1
+    && PopupLayout.screen(for: CGRect(x: 40, y: -30, width: 5, height: 10), in: displays) == 0 && PopupLayout.screen(for: .zero, in: []) == nil)
 
 check("detects English", Language.detect("The meeting starts at five tomorrow") == .english)
 check("detects misspelled English", Language.detect("I has went to teh store yestarday") == .english)

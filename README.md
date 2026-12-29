@@ -39,6 +39,10 @@ Type a few words in English and pause for about a second. When a suggestion appe
 | `⌃⌥G` | Use better version |
 | `⌃⌥⌫` | Dismiss |
 
+Both versions show what would change: removed words are crossed out, new ones are green. Scroll inside the popup if a long suggestion does not fit:
+
+<img src="docs/popup-long.png" width="620" alt="Proofly popup with a long suggestion: the better version scrolls and all buttons stay visible">
+
 The menu bar icon lets you turn Proofly off, for one app or everywhere, and start it at login.
 "Try It Out…" opens a window that works without the permission.
 
@@ -70,7 +74,7 @@ To avoid this, build with your own certificate: `SIGN_IDENTITY="Apple Developmen
 
 | Path | What it does |
 | --- | --- |
-| `Sources/ProoflyCore` | Paragraph selection, language detection, prompts, diff. No UI. |
+| `Sources/ProoflyCore` | Paragraph selection, language detection, prompts, diff, popup size and position. No UI. |
 | `Sources/Proofly/Engine.swift` | Starts the bundled llama-server and sends requests |
 | `Sources/Proofly/Setup.swift`, `Sources/ProoflyCore/ModelDownload.swift` | First-launch window and model download |
 | `Sources/Proofly/FocusedField.swift`, `FieldMonitor.swift` | Read and replace text through the Accessibility API |
