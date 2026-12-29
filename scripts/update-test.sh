@@ -217,6 +217,7 @@ part() { case " $PARTS " in *" $1 "*) ;; *) return 1 ;; esac; }
 
 # --- Libraries
 
+failed=
 if part libraries; then
     fresh
     defaults write "$id" modelPath "$dir/none.gguf"
@@ -226,11 +227,17 @@ if part libraries; then
     "$helper" --version > /dev/null 2>&1 || fail "llama-server does not start with its libraries"
     # The same libraries with another signature. Neither program gets as far as running its own code.
     codesign --force --sign - "$app/Contents/Frameworks/Sparkle.framework/Versions/B/Sparkle" "$app/Contents/Helpers/libggml.1.dylib" 2>/dev/null
+    # Fails at the end, so that one run shows the result for both programs and all other parts.
     for program in "$app/Contents/MacOS/Proofly" "$helper"; do
-        if (ulimit -c 0; "$program" --version) > "$dir/output" 2>&1; then fail "$(basename "$program") starts with other libraries"; fi
-        grep -q "not valid for use in process" "$dir/output" || { cat "$dir/output"; fail "$(basename "$program") stops for another reason"; }
+        name=$(basename "$program")
+        if (ulimit -c 0; "$program" --version) > "$dir/output" 2>&1; then
+            echo "FAIL $name starts with other libraries"; failed="$failed $name"
+        elif ! grep -q "not valid for use in process" "$dir/output"; then
+            echo "FAIL $name stops for another reason"; cat "$dir/output"; failed="$failed $name"
+        else
+            ok "$name loads only the libraries that were signed with it"
+        fi
     done
-    ok "Proofly and llama-server load only the libraries that were signed with them"
 fi
 
 # --- Consent
@@ -423,3 +430,4 @@ fi
 
 [ "$others_before" = "$(others)" ] || fail "another copy of Proofly was stopped or started: before: $others_before, now: $(others)"
 ok "other running copies of Proofly are untouched"
+[ -z "$failed" ] || { echo "FAIL the libraries of:$failed"; exit 1; }
