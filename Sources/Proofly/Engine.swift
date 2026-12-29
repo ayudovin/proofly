@@ -14,22 +14,26 @@ enum EngineError: LocalizedError {
 }
 
 /// Runs llama-server as a child process, reachable only from this Mac and only with a random key.
-actor Engine {
+actor Engine: ModelServer {
     /// Where the standard model is downloaded to.
     static var modelFolder: URL {
         URL(fileURLWithPath: UserDefaults.standard.string(forKey: "modelFolder")
             ?? NSHomeDirectory() + "/Library/Application Support/Proofly/models")
     }
 
-    /// The user's own model, or the standard one.
-    static var modelPath: String {
-        UserDefaults.standard.string(forKey: "modelPath") ?? ModelFile.standard.location(in: modelFolder).path
+    static var store: ModelStore {
+        ModelStore(folder: modelFolder, settings: .standard,
+                   version: Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "")
     }
 
-    static var hasModel: Bool { FileManager.default.fileExists(atPath: modelPath) }
+    static var hasModel: Bool { store.hasModel }
 
     private var process: Process?
     private var starting: Task<Void, Error>?
+    /// While another model is tried, checks wait here instead of failing.
+    private var changing: Task<Void, Error>?
+    private var requests = 0
+    private var stops = 0
     private var base = URL(string: "http://127.0.0.1")!
     private let key = UUID().uuidString
     private let session: URLSession = {
@@ -40,22 +44,68 @@ actor Engine {
     }()
 
     func start() async throws {
+        while let changing { _ = await changing.result }
+        try Task.checkCancellation()
         if process?.isRunning == true, starting == nil { return }
-        if let starting { return try await starting.value }
-        let task = Task { try await launch() }
+        let task = starting ?? Task {
+            defer { starting = nil }
+            try await launch(Self.store.path)
+        }
         starting = task
-        defer { starting = nil }
         try await task.value
+        while let changing { _ = await changing.result }
     }
 
     func stop() {
+        stops += 1
+        changing?.cancel()
+        terminate()
+    }
+
+    private func terminate() {
         process?.terminate()
         process = nil
     }
 
+    // MARK: Changing the model
+
+    /// Tries the new model after the running checks are done. Goes back to the earlier one if it does not work.
+    func change(_ store: ModelStore) async throws {
+        let before = stops
+        while let starting { _ = await starting.result }
+        guard stops == before else { throw CancellationError() }
+        let task = Task {
+            defer { changing = nil }
+            while requests > 0 { try await Task.sleep(for: .milliseconds(50)) }
+            try await store.prove(on: self)
+        }
+        changing = task
+        try await task.value
+    }
+
+    func load(_ path: String) async throws {
+        let old = process
+        terminate()
+        // Two models at a time may not fit in memory.
+        for _ in 0..<50 where old?.isRunning == true { try await Task.sleep(for: .milliseconds(100)) }
+        try await launch(path)
+    }
+
+    func answers() async throws -> Bool {
+        try await ask("She go to school every day.", kind: .fix, language: .english) != nil
+    }
+
+    // MARK: Checking
+
     func check(_ text: String, kind: CheckKind, language: Language) async throws -> String? {
         try await start()
+        requests += 1
+        defer { requests -= 1 }
         try Task.checkCancellation()
+        return try await ask(text, kind: kind, language: language)
+    }
+
+    private func ask(_ text: String, kind: CheckKind, language: Language) async throws -> String? {
         var messages = [["role": "system", "content": Prompts.system(kind, language: language)]]
         for example in Prompts.examples(kind, language: language) {
             messages.append(["role": "user", "content": Prompts.user(example.input)])
@@ -91,11 +141,10 @@ actor Engine {
         return Prompts.accept(content, for: text, kind: kind)
     }
 
-    private func launch() async throws {
+    private func launch(_ model: String) async throws {
         // The app carries its own copy. Homebrew's is for running without the app bundle, as in `swift run`.
         let candidates = [Bundle.main.bundlePath + "/Contents/Helpers/llama-server", "/opt/homebrew/bin/llama-server"]
         guard let server = candidates.first(where: FileManager.default.isExecutableFile) else { throw EngineError.noServer }
-        let model = Self.modelPath
         guard FileManager.default.fileExists(atPath: model) else { throw EngineError.noModel(model) }
 
         let port = Self.freePort()
@@ -119,6 +168,7 @@ actor Engine {
         process.environment = ["LLAMA_API_KEY": key, "HOME": NSHomeDirectory(), "PATH": "/usr/bin:/bin"]
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
+        try Task.checkCancellation()
         try process.run()
         self.process = process
 
@@ -128,7 +178,7 @@ actor Engine {
                (response as? HTTPURLResponse)?.statusCode == 200 { return }
             try await Task.sleep(for: .milliseconds(250))
         }
-        stop()
+        terminate()
         throw EngineError.didNotStart
     }
 

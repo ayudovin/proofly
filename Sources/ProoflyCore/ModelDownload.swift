@@ -52,7 +52,13 @@ public enum DownloadProgress: Equatable, Sendable {
 
 /// Downloads a model file. An interrupted download continues where it stopped, even after a restart.
 public enum ModelDownloader {
-    public static func download(_ file: ModelFile, to folder: URL, progress: @escaping @Sendable (DownloadProgress) -> Void) async throws {
+    public static func freeSpace(at folder: URL) throws -> Int64? {
+        try folder.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage
+    }
+
+    /// An earlier model stays on disk until this one works, so the free space must be enough without deleting anything.
+    public static func download(_ file: ModelFile, to folder: URL, freeSpace: (URL) throws -> Int64? = Self.freeSpace,
+                                progress: @escaping @Sendable (DownloadProgress) -> Void) async throws {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let partial = file.partial(in: folder)
         if file.partialSize(in: folder) > file.size { try FileManager.default.removeItem(at: partial) }
@@ -60,8 +66,7 @@ public enum ModelDownloader {
         let offset = file.partialSize(in: folder)
         if offset < file.size {
             let needed = file.size - offset + 500_000_000
-            let free = try folder.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage
-            if let free, free < needed { throw DownloadError.noSpace(needed: needed) }
+            if let free = try freeSpace(folder), free < needed { throw DownloadError.noSpace(needed: needed) }
             try await Transfer(file: file, partial: partial, offset: offset, progress: progress).run()
         }
         guard file.partialSize(in: folder) == file.size else { throw DownloadError.incomplete }
@@ -74,6 +79,14 @@ public enum ModelDownloader {
         let destination = file.location(in: folder)
         if FileManager.default.fileExists(atPath: destination.path) { try FileManager.default.removeItem(at: destination) }
         try FileManager.default.moveItem(at: partial, to: destination)
+    }
+
+    /// Whether the finished file is there and has the right contents.
+    static func isIntact(_ file: ModelFile, in folder: URL) async throws -> Bool {
+        let location = file.location(in: folder)
+        let size = try? FileManager.default.attributesOfItem(atPath: location.resolvingSymlinksInPath().path)[.size] as? NSNumber
+        guard size?.int64Value == file.size else { return false }
+        return try await checksum(of: location) == file.sha256
     }
 
     private static func checksum(of url: URL) async throws -> String {

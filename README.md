@@ -127,6 +127,11 @@ To avoid this, build with your own certificate: `SIGN_IDENTITY="Apple Developmen
 **Use another model.** Any GGUF chat model that llama.cpp supports can be tried:
 `defaults write io.github.ayudovin.proofly modelPath /path/to/model.gguf`
 
+**When a new version uses another model.** Proofly keeps working with the model you have. Its menu then says that a better model is
+available and how big it is, and downloads it only when you click Download. The model you have is deleted after the new one has started
+and answered, so until then you need space for both. If the new model does not work, Proofly goes back. It deletes only
+[its own earlier models](Sources/ProoflyCore/ModelStore.swift) from its own folder, never a model you set with `modelPath`.
+
 ## Development
 
 | Path | What it does |
@@ -134,6 +139,7 @@ To avoid this, build with your own certificate: `SIGN_IDENTITY="Apple Developmen
 | `Sources/ProoflyCore` | Paragraph selection, language detection, prompts, diff, popup size and position. No UI. |
 | `Sources/Proofly/Engine.swift` | Starts the bundled llama-server and sends requests |
 | `Sources/Proofly/Setup.swift`, `Sources/ProoflyCore/ModelDownload.swift` | First-launch window and model download |
+| `Sources/ProoflyCore/ModelStore.swift` | Which model to use, and the change from an earlier one |
 | `Sources/ProoflyCore/Replacement.swift`, `ClipboardLoan.swift` | Replace directly or by pasting, and keep the clipboard safe |
 | `Sources/ProoflyCore/Permission.swift`, `Sources/Proofly/Permission.swift` | Setting names and steps for each macOS version, and which apps the user allowed |
 | `Sources/Proofly/FocusedField.swift`, `FieldMonitor.swift` | Read and replace text through the Accessibility API |

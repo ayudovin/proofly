@@ -30,6 +30,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
         setup = SetupState(permission: permission)
         super.init()
         setup.openApps = { [weak self] in self?.openApps ?? [] }
+        setup.changeModel = { [weak self] store in
+            guard let self, self.enabled else { throw CancellationError() }
+            try await self.engine.change(store)
+        }
         let own = ProcessInfo.processInfo.processIdentifier
         monitor.shouldWatch = { app in
             // Our own window works without the permission; everything else needs it.
@@ -68,8 +72,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
         if CommandLine.arguments.contains("--paste-check") { return }  // starts only what it needs
         if enabled { resume() }
         setup.modelReady = { [weak self] in
-            guard let self, self.enabled else { return }
-            self.resume()
+            guard let self else { return }
+            self.cache.removeAll()  // from an earlier model
+            if self.enabled { self.resume() }
         }
         if !CommandLine.arguments.contains("--e2e"), !setup.isComplete { showSetup() }
     }
@@ -108,6 +113,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
         status = "Starting the model…"
         Task {
             do { try await engine.start(); status = "Ready" } catch { status = error.localizedDescription }
+            if enabled { setup.continueChange() }
         }
     }
 
@@ -285,6 +291,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
         }
         add(enabled ? status : "Off", nil)
         if !setup.isComplete { add("Finish Setup…", #selector(showSetup)) }
+        if let offer = setup.offer { add(offer, #selector(showSetup)) }
         if clipboard.isActive { add("Restore Previous Clipboard", #selector(restoreClipboard)) }
         menu.addItem(.separator())
         add("Check Text", #selector(toggleEnabled), on: enabled)

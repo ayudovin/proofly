@@ -3,14 +3,19 @@ import SwiftUI
 import ProoflyCore
 
 /// What still has to happen before Proofly can work: download the model, allow access to text.
+/// A model from an earlier version keeps working, so a newer one is only an offer.
 @MainActor
 final class SetupState: ObservableObject {
-    enum Model: Equatable { case missing, downloading(Int64), verifying, ready, failed(String) }
+    /// The current standard model. `downloaded`, `starting` and `notStarted` are only for a change from an earlier one.
+    enum Model: Equatable { case missing, downloading(Int64), verifying, downloaded, starting, notStarted, ready, failed(String) }
 
     @Published var model: Model
+    @Published private(set) var usesEarlier: Bool
     @Published var status: AccessStatus
     @Published var askedForAccess = false
     var modelReady: () -> Void = {}
+    /// Changes the running model. Throws `CancellationError` if that has to wait.
+    var changeModel: (ModelStore) async throws -> Void = { _ in throw CancellationError() }
     /// The app whose menu item opened the window.
     var wanted: AccessStatus.App?
     /// Open apps in which Proofly is on, the most recent one first.
@@ -22,15 +27,18 @@ final class SetupState: ObservableObject {
     let page: PermissionPage
     private let permission: TextPermission
 
-    init(model: Model? = nil, status: AccessStatus? = nil, page: PermissionPage = .current, permission: TextPermission = .system) {
-        self.model = model ?? (Engine.hasModel ? .ready : .missing)
+    init(model: Model? = nil, usesEarlier: Bool? = nil, status: AccessStatus? = nil, page: PermissionPage = .current, permission: TextPermission = .system) {
+        let store = Engine.store
+        self.model = model ?? Self.model(in: store)
+        self.usesEarlier = usesEarlier ?? store.usesEarlier
         self.status = status ?? AccessStatus(permission.access(), wanted: nil, open: [], isChosen: permission.isChosen)
         self.page = page
         self.permission = permission
     }
 
     /// Whether the user did both steps. Proofly may still not know an app that works, which is no reason to open the window at every launch.
-    var isComplete: Bool { model == .ready && permission.access() != .denied }
+    var isComplete: Bool { hasModel && permission.access() != .denied }
+    var hasModel: Bool { model == .ready || usesEarlier }
     var isReady: Bool { model == .ready && status.isReady }
 
     /// macOS sends no notification when the user allows access, so check while the window is open.
@@ -47,28 +55,60 @@ final class SetupState: ObservableObject {
         if now != status { status = now }
     }
 
+    private static func model(in store: ModelStore) -> Model {
+        if store.hasFailed { return .notStarted }
+        if store.isDownloaded { return .downloaded }
+        return store.usesEarlier || !store.hasModel ? .missing : .ready
+    }
+
+    /// The menu item for a newer model.
+    var offer: String? {
+        guard usesEarlier else { return nil }
+        return model == .missing ? "Better Model Available (\(file.size.formatted(.byteCount(style: .file))))…" : "Model Change…"
+    }
+
     func startDownload() {
         guard download == nil else { return }
-        model = .downloading(file.partialSize(in: Engine.modelFolder))
+        if !Engine.store.isDownloaded { model = .downloading(file.partialSize(in: Engine.modelFolder)) }
+        update(mayDownload: true)
+    }
+
+    /// Finishes a change that was interrupted after the download.
+    func continueChange() {
+        let store = Engine.store
+        guard download == nil, store.isDownloaded, !store.hasFailed else { return }
+        update(mayDownload: false)
+    }
+
+    private func update(mayDownload: Bool) {
+        let store = Engine.store
         download = Task {
+            var result: Model?
             do {
-                try await ModelDownloader.download(file, to: Engine.modelFolder) { progress in
+                let isInUse = try await store.update(mayDownload: mayDownload) { progress in
                     Task { @MainActor in self.show(progress) }
+                } change: { store in
+                    model = .starting
+                    try await changeModel(store)
                 }
-                download = nil
-                model = .ready
-                modelReady()
+                result = isInUse ? .ready : .missing
+            } catch is CancellationError {
+            } catch ModelChangeError.newModelFailed {
+                result = .notStarted
             } catch {
-                download = nil
-                model = error is CancellationError ? .missing : .failed(error.localizedDescription)
+                result = .failed(error.localizedDescription)
             }
+            download = nil
+            usesEarlier = store.usesEarlier
+            model = result ?? Self.model(in: store)
+            if model == .ready { modelReady() }
         }
     }
 
     func pauseDownload() { download?.cancel() }
 
     private func show(_ progress: DownloadProgress) {
-        guard download != nil else { return }  // a late update after the end
+        guard download != nil, model != .starting else { return }  // a late update after the end
         switch progress {
         case .downloading(let bytes): if model != .verifying { model = .downloading(bytes) }
         case .verifying: model = .verifying
@@ -98,11 +138,11 @@ struct SetupView: View {
                         .foregroundStyle(.secondary)
                 }
             }
-            step(1, "Download the language model", done: state.model == .ready) { modelDetails }
+            step(1, state.usesEarlier ? "Change to a better language model" : "Download the language model", done: state.hasModel) { modelDetails }
             step(2, "Allow access to text in other apps", done: state.status.isReady) { accessDetails }
             HStack {
                 Spacer()
-                Button("Try It Out", action: tryIt).disabled(state.model != .ready)
+                Button("Try It Out", action: tryIt).disabled(!state.hasModel)
                 Button(state.isReady ? "Done" : "Later", action: close).keyboardShortcut(.defaultAction)
             }
         }
@@ -111,7 +151,7 @@ struct SetupView: View {
     }
 
     /// Without the model, both steps are still the news.
-    private var heading: AccessStatus { state.model == .ready ? state.status : .denied }
+    private var heading: AccessStatus { state.hasModel ? state.status : .denied }
 
     @ViewBuilder private var modelDetails: some View {
         let total = size(state.file.size)
@@ -120,7 +160,12 @@ struct SetupView: View {
             note("Installed.")
         case .missing:
             let saved = state.file.partialSize(in: Engine.modelFolder)
-            note("It finds mistakes right on your Mac. The download is \(total).")
+            if state.usesEarlier {
+                note("A better model is available. The download is \(total). Proofly keeps working with the current model until the new one works, and then deletes the current one.")
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                note("It finds mistakes right on your Mac. The download is \(total).")
+            }
             Button(saved > 0 ? "Continue Download" : "Download") { state.startDownload() }
         case .downloading(let bytes):
             ProgressView(value: Double(bytes), total: Double(state.file.size)).accessibilityLabel("Model download")
@@ -131,8 +176,16 @@ struct SetupView: View {
             }
         case .verifying:
             HStack(spacing: 8) { ProgressView().controlSize(.small); note("Checking the file…") }
+        case .downloaded:
+            note("The new model is downloaded. Proofly changes to it when Check Text is on.").fixedSize(horizontal: false, vertical: true)
+        case .starting:
+            HStack(spacing: 8) { ProgressView().controlSize(.small); note("Starting the new model…") }
+        case .notStarted:
+            Text("The new model did not start. Proofly keeps using the current one.").foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+            Button("Try Again") { state.startDownload() }
         case .failed(let message):
             Text(message).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+            if state.usesEarlier { note("Proofly keeps using the current model.") }
             Button("Try Again") { state.startDownload() }
         }
     }
@@ -195,6 +248,10 @@ enum SetupSnapshots {
             ("8-macos-27.3-works", SetupState(model: .ready, status: .works(in: "Notes"), page: .protectionOverride)),
             ("9-macos-27.3-not-yet", SetupState(model: .ready, status: .notYet(in: "TextEdit"), page: .protectionOverride)),
             ("10-macos-27.3-unknown", SetupState(model: .ready, status: .unknown, page: .protectionOverride)),
+            ("11-better-model", SetupState(model: .missing, usesEarlier: true, status: .allApps)),
+            ("12-better-model-failed", SetupState(model: .failed(DownloadError.wrongChecksum.localizedDescription), usesEarlier: true, status: .allApps)),
+            ("13-better-model-starting", SetupState(model: .starting, usesEarlier: true, status: .allApps)),
+            ("14-better-model-not-started", SetupState(model: .notStarted, usesEarlier: true, status: .allApps)),
         ]
         for index in [1, 6] { states[index].1.askedForAccess = true }
         for (name, state) in states {
