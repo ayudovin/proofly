@@ -155,7 +155,7 @@ To avoid this, build with your own certificate: `SIGN_IDENTITY="Apple Developmen
 swift run CoreChecks                                              # logic, clipboard and download checks, no model needed
 ./scripts/check-build-number-test.sh                              # version and build number rules
 ./scripts/settings-copy-test.sh                                   # a small copy of the app takes over the old settings, made-up IDs
-./scripts/release-signing-test.sh                                 # keys, backup and signing, with throwaway keys
+./scripts/release-signing-test.sh                                 # keys, backups and releases, with throwaway keys
 build/Proofly.app/Contents/MacOS/Proofly --check "I has a apple"   # try the model on some text
 build/Proofly.app/Contents/MacOS/Proofly --e2e                     # type, suggest and replace in Proofly's own window
 swift run Proofly --permission-check                              # where Proofly reads text and what setup says, with made-up answers from macOS
