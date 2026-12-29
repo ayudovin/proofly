@@ -30,9 +30,13 @@ private final class StubbornTextView: NSTextView {
     }
 }
 
-/// Promises data that never comes, so the clipboard cannot be saved.
+/// Promises data that never comes, so the clipboard cannot be saved. `delay` is how long it takes to say so.
 private final class Broken: NSObject, NSPasteboardItemDataProvider {
-    func pasteboard(_ pasteboard: NSPasteboard?, item: NSPasteboardItem, provideDataForType type: NSPasteboard.PasteboardType) {}
+    private let delay: Double
+    init(delay: Double) { self.delay = delay }
+    func pasteboard(_ pasteboard: NSPasteboard?, item: NSPasteboardItem, provideDataForType type: NSPasteboard.PasteboardType) {
+        Thread.sleep(forTimeInterval: delay)
+    }
 }
 
 /// `Proofly --paste-check [notice.png]`: replaces text in the app's own stubborn window, using a private pasteboard.
@@ -43,9 +47,6 @@ enum PasteCheck {
 
     static func run(_ controller: AppController, screenshot: String?) {
         Task {
-            // Watch only this window, even if the app may read others.
-            controller.monitor.shouldWatch = { $0.processIdentifier == getpid() }
-            controller.monitor.onPause = nil
             var failures = 0
             let original = "I has a apple.", fixed = "I have an apple.", more = " It is red."
             let text = StubbornTextView(frame: NSRect(x: 0, y: 0, width: 420, height: 160))
@@ -58,17 +59,20 @@ enum PasteCheck {
             window.makeKeyAndOrderFront(nil)
             window.makeFirstResponder(text)
             await sleep(0.7)
+            // Watch only this window, even if the app may read others, and ask no model. Launching sets both, so change them after that.
+            controller.monitor.shouldWatch = { $0.processIdentifier == getpid() }
+            controller.monitor.onPause = nil
             controller.monitor.start()
             print("Accessibility permission: \(AXIsProcessTrusted())")
 
-            @MainActor func scenario(_ name: String, delay: Double?, typing: String = "", fix: String? = nil, broken: Bool = false, wait: Double,
+            @MainActor func scenario(_ name: String, delay: Double?, typing: String = "", fix: String? = nil, broken: Double? = nil, wait: Double,
                                           field: String, clipboard: String, notice: Bool,
                                           afterOneSecond: (() -> Void)? = nil, then next: (() -> Void)? = nil) async {
                 guard NSApp.isActive else { print("SKIP \(name): the window is not in front"); failures += 1; return }
                 board.clearContents()
-                let item = NSPasteboardItem(), provider = Broken()
+                let item = NSPasteboardItem(), provider = Broken(delay: broken ?? 0)
                 item.setString("OLD", forType: .string)
-                if broken { item.setDataProvider(provider, forTypes: [.init("local.proofly.broken")]) }
+                if broken != nil { item.setDataProvider(provider, forTypes: [.init("local.proofly.broken")]) }
                 board.writeObjects([item])
                 controller.popup.hide()
                 text.string = "First.\n\(original)\nLast."
@@ -139,7 +143,9 @@ enum PasteCheck {
                            afterOneSecond: { copyThen("!") })
             await scenario("pastes after 1.5 s, but the user has copied something else", delay: 1.5, wait: 3, field: original + "COPIED", clipboard: "COPIED",
                            notice: true, afterOneSecond: { copyThen("") })
-            await scenario("clipboard cannot be saved, and the user types on", delay: 0, broken: true, wait: 3, field: original + "!", clipboard: "OLD", notice: true,
+            await scenario("clipboard data takes 6 s, and the user types on", delay: 0, broken: 6, wait: 3.5, field: original + "!", clipboard: "OLD", notice: true,
+                           afterOneSecond: { text.insertText("!", replacementRange: text.selectedRange()) })
+            await scenario("clipboard cannot be saved, and the user types on", delay: 0, broken: 0, wait: 3, field: original + "!", clipboard: "OLD", notice: true,
                            afterOneSecond: { text.insertText("!", replacementRange: text.selectedRange()) }) {
                 if let screenshot { try? controller.popup.snapshot()?.write(to: URL(fileURLWithPath: screenshot + ".failure.png")) }
                 controller.popup.suggestion?.notice?.action()
