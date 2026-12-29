@@ -21,6 +21,9 @@ func checkOldSettings() {
     }
     let settings: [String: Any] = ["enabled": false, "apps": ["com.apple.TextEdit": false, "com.apple.Terminal": true],
                                    "modelPath": "/models/own.gguf", "modelFolder": "/models"]
+    // Never change it: it is where version 0.2 saved its settings.
+    check("the old settings are those of version 0.2", OldSettings.bundleID == "local.proofly.app")
+
     let done: [String: Any] = ["copiedOldSettings": true]
     func plus(_ a: [String: Any], _ b: [String: Any]) -> NSDictionary { a.merging(b) { $1 } as NSDictionary }
 
