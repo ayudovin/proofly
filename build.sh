@@ -4,20 +4,21 @@
 # Set SIGN_IDENTITY to a code signing identity to keep the macOS permission across rebuilds.
 # With --release, refuses a version that is not higher than the last release, and signs only with the release certificate
 # from the keychain file in RELEASE_KEYCHAIN. See docs/releasing.md.
-# Updates are on only with a public update key in UPDATE_PUBLIC_KEY, which --release needs. UPDATE_FEED replaces the feed address for a test.
+# Updates are on only with --release, with the key and the feed address in update.env.
+# `--release --test-feed <address>` makes a test build that looks for updates at another address. It must not be published.
 set -e
 case "$RELEASE_KEYCHAIN" in ''|/*) ;; *) RELEASE_KEYCHAIN=$PWD/$RELEASE_KEYCHAIN ;; esac
 cd "$(dirname "$0")"
 [ "$(uname -m)" = arm64 ] || { echo "Proofly needs a Mac with Apple silicon." >&2; exit 1; }
 . ./scripts/version.sh
-UPDATE_FEED=${UPDATE_FEED:-https://github.com/ayudovin/proofly/releases/latest/download/appcast.xml}
-if [ -n "$UPDATE_PUBLIC_KEY" ]; then
-    case "$UPDATE_PUBLIC_KEY" in *[!A-Za-z0-9+/=]*) KEY_BYTES=0 ;; *) KEY_BYTES=$(printf '%s' "$UPDATE_PUBLIC_KEY" | base64 -D 2>/dev/null | wc -c | tr -d ' ') ;; esac
-    [ "$KEY_BYTES" = 32 ] || { echo "UPDATE_PUBLIC_KEY is not a public update key." >&2; exit 1; }
-    case "$UPDATE_FEED" in
-        *[!A-Za-z0-9:/._-]*) echo "UPDATE_FEED may have only letters, digits and : / . _ -" >&2; exit 1 ;;
+TEST_FEED=
+if [ "$1 $2 $#" = "--release --test-feed 3" ]; then
+    TEST_FEED=$3
+    set -- --release
+    case "$TEST_FEED" in
+        *[!A-Za-z0-9:/._-]*) echo "The test feed address may have only letters, digits and : / . _ -" >&2; exit 1 ;;
         https://?*|http://127.0.0.1:*) ;;
-        *) echo "UPDATE_FEED must start with https://, or with http://127.0.0.1: for a test on this Mac." >&2; exit 1 ;;
+        *) echo "The test feed address must start with https://, or with http://127.0.0.1: for a server on this Mac." >&2; exit 1 ;;
     esac
 fi
 case "$*" in
@@ -34,8 +35,8 @@ case "$*" in
             ????????????????????????????????????????) ;;
             *) echo "$RELEASE_KEYCHAIN must hold exactly one certificate named Proofly Release with its key." >&2; exit 1 ;;
         esac
-        # A release that cannot update itself could never be repaired.
-        [ -n "$UPDATE_PUBLIC_KEY" ] || { echo "A release build needs the public update key in UPDATE_PUBLIC_KEY, see docs/releasing.md." >&2; exit 1; }
+        # A release that cannot update itself could never be repaired. The messages do not show the values: one could be a private key by mistake.
+        . ./scripts/update-settings.sh
         # On macOS 15 and 26, codesign also needs the keychain in a search list. It gets a private one.
         . ./scripts/private-keychain-home.sh
         UNFINISHED=
@@ -45,7 +46,7 @@ case "$*" in
         make_private_home "$RELEASE_KEYCHAIN"
         HOME="$PRIVATE_HOME" security find-identity -p codesigning | grep -q "$SIGN" ||
             { echo "macOS does not find the release certificate through the private keychain list." >&2; exit 1; } ;;
-    *) echo "Usage: ./build.sh [--release]" >&2; exit 1 ;;
+    *) echo "Usage: ./build.sh [--release [--test-feed <address>]]" >&2; exit 1 ;;
 esac
 
 # The official llama.cpp build, pinned by checksum. To update, change both values.
@@ -81,9 +82,23 @@ cp -R "$BIN/Sparkle.framework" "$SPARKLE"
 for part in XPCServices Headers PrivateHeaders Modules; do rm -rf "${SPARKLE:?}/$part" "$SPARKLE/Versions/B/$part"; done
 cp "$(ls -d .build/artifacts/*/Sparkle | head -1)/LICENSE" "$APP/Contents/Resources/Sparkle-LICENSE.txt"
 
-sign() {  # file, entitlements for a release
-    if [ -z "$RELEASE" ]; then codesign --force --sign "$SIGN" "$1"; return; fi
-    HOME="$PRIVATE_HOME" codesign --force --sign "$SIGN" --keychain "$RELEASE_KEYCHAIN" --options runtime --timestamp=none ${2:+--entitlements "$2"} "$1"
+# Each program loads only the libraries that were signed with it, and those of macOS. This makes the list for `sign`.
+LIBRARIES=.build/libraries.plist
+list_libraries() {  # the signed libraries
+    plutil -create xml1 "$LIBRARIES"
+    plutil -insert cdhash -dictionary "$LIBRARIES"
+    plutil -insert 'cdhash.$in' -array "$LIBRARIES"
+    for library in "$@"; do
+        for arch in $(lipo -archs "$library"); do
+            hash=$(codesign -dvvv --arch "$arch" "$library" 2>&1 | sed -n 's/^CDHash=//p')
+            [ ${#hash} = 40 ] || { echo "$library has no signature." >&2; exit 1; }
+            plutil -insert 'cdhash.$in' -data "$(printf '%s' "$hash" | xxd -r -p | base64)" -append "$LIBRARIES"
+        done
+    done
+}
+sign() {  # file, entitlements for a release, list of libraries
+    if [ -z "$RELEASE" ]; then codesign --force --sign "$SIGN" ${3:+--library-constraint "$3"} "$1"; return; fi
+    HOME="$PRIVATE_HOME" codesign --force --sign "$SIGN" --keychain "$RELEASE_KEYCHAIN" --options runtime --timestamp=none ${2:+--entitlements "$2"} ${3:+--library-constraint "$3"} "$1"
 }
 # With the hardened runtime, a program loads only libraries from Apple or from its own team.
 # A self-signed certificate has no team, so these two programs need an exception. Nothing else gets it.
@@ -93,7 +108,10 @@ EXCEPTION=scripts/release.entitlements
 for file in libllama-server-impl.dylib libllama-common.1.dylib libmtmd.1.dylib libllama.1.dylib \
     libggml.1.dylib libggml-base.1.dylib libggml-cpu.1.dylib libggml-blas.1.dylib libggml-metal.1.dylib libggml-rpc.1.dylib llama-server; do
     cp -L "$CACHE/$file" "$APP/Contents/Helpers/$file"
-    if [ "$file" = llama-server ]; then sign "$APP/Contents/Helpers/$file" "$EXCEPTION"; else sign "$APP/Contents/Helpers/$file"; fi
+    if [ "$file" = llama-server ]; then
+        list_libraries "$APP"/Contents/Helpers/*.dylib
+        sign "$APP/Contents/Helpers/$file" "$EXCEPTION" "$LIBRARIES"
+    else sign "$APP/Contents/Helpers/$file"; fi
 done
 
 # Sparkle's helper programs, then the framework around them.
@@ -101,14 +119,16 @@ for part in Versions/B/Autoupdate Versions/B/Updater.app .; do sign "$SPARKLE/$p
 
 # UpdateRules.swift switches updates off unless all of these are there.
 UPDATES=
-[ -z "$UPDATE_PUBLIC_KEY" ] || UPDATES="<key>SUPublicEDKey</key><string>$UPDATE_PUBLIC_KEY</string>
-<key>SUFeedURL</key><string>$UPDATE_FEED</string>
+[ -z "$RELEASE" ] || UPDATES="<key>SUPublicEDKey</key><string>$UPDATE_PUBLIC_KEY</string>
+<key>SUFeedURL</key><string>${TEST_FEED:-$UPDATE_FEED}</string>
 <key>SUVerifyUpdateBeforeExtraction</key><true/>
 <key>SURequireSignedFeed</key><true/>
 <key>SURequireFeedBundleIdentifier</key><true/>
 <key>SUSignedFeedFailureExpirationInterval</key><integer>0</integer>
 <key>SUAllowsAutomaticUpdates</key><false/>
 <key>SUAllowsPackageUpdates</key><false/>
+"
+[ -z "$TEST_FEED" ] || UPDATES="$UPDATES<key>ProoflyTestBuild</key><true/>
 "
 
 cat > "$APP/Contents/Info.plist" <<P
@@ -126,7 +146,8 @@ cat > "$APP/Contents/Info.plist" <<P
 <key>LSUIElement</key><true/>
 $UPDATES</dict></plist>
 P
-sign "$APP" "$EXCEPTION"
+list_libraries "$SPARKLE/Versions/B/Sparkle"
+sign "$APP" "$EXCEPTION" "$LIBRARIES"
 "$APP/Contents/Helpers/llama-server" --version >/dev/null 2>&1 || { echo "The bundled llama-server does not start." >&2; exit 1; }
 if [ -n "$RELEASE" ]; then
     codesign --verify --deep --strict "$APP"
@@ -136,5 +157,7 @@ if [ -n "$RELEASE" ]; then
     UNFINISHED=
     echo "Signed with the certificate $SIGN"
 fi
-if [ -n "$UPDATE_PUBLIC_KEY" ]; then echo "Updates from $UPDATE_FEED with the key $UPDATE_PUBLIC_KEY"; else echo "Updates are off: no UPDATE_PUBLIC_KEY"; fi
+if [ -n "$TEST_FEED" ]; then echo "TEST BUILD, do not publish: updates from $TEST_FEED"
+elif [ -n "$RELEASE" ]; then echo "Updates from $UPDATE_FEED"
+else echo "Updates are off, as in every build without --release"; fi
 echo "Built $APP $VERSION ($BUILD)"

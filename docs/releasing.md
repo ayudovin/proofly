@@ -41,17 +41,17 @@ If the script is ever lost, this opens the backup:
 Raise `VERSION` and `BUILD` in `version.env`. Then, before adding the new tag:
 
 ```sh
-RELEASE_KEYCHAIN=~/proofly-release.keychain-db UPDATE_PUBLIC_KEY=<public update key> ./build.sh --release
+RELEASE_KEYCHAIN=~/proofly-release.keychain-db ./build.sh --release
 ```
 
-The public update key is in `public.txt`. Never put the private one there: it would be readable in every copy of the app.
-The build prints the feed address and the key that it put into the app.
+The public update key is committed in `update.env`, and a release uses no other. Copy it there from `public.txt`, once.
+Never put the private one there: it would be readable in every copy of the app.
 
 The build stops if:
 
 - `VERSION` or `BUILD` is not higher than in every release so far, that is, in every `v*` tag on `origin`;
 - `origin` cannot be reached, or does not answer within a minute;
-- `UPDATE_PUBLIC_KEY` is missing, because a release without updates could never be repaired;
+- `update.env` has no public update key, because a release without updates could never be repaired;
 - the certificate is missing. It never falls back to an ad-hoc signature, and ignores `SIGN_IDENTITY`.
 
 The keychain locks itself after five minutes without use. If macOS asks for a password, it is the password of the backup.
@@ -66,13 +66,21 @@ their own libraries. macOS therefore does not check who signed the libraries the
 Put only the update file, a disk image or a zip with Proofly inside, into a new folder. Then sign it and write `appcast.xml` next to it:
 
 ```sh
+export RELEASE_CERTIFICATE=<fingerprint of the certificate from public.txt>
 ./scripts/release-keys.sh update-key <backup> |
     ./scripts/make-feed.sh <folder> https://github.com/ayudovin/proofly/releases/download/v<version>
 ```
 
-Installed copies refuse an update file or a feed that was changed after this, also if the change only adds a space. To change the feed,
-make it again. They also refuse a feed without Proofly's bundle ID, and never fall back to a weaker check, so a lost update key cannot
+The script first opens the update file. It stops if the app inside has another bundle ID, certificate or public update key, is a test build,
+or looks for updates at another address than the one in `update.env`.
+
+Installed copies refuse an update file that was changed after this, and a feed with any change before its signature block at the end.
+Text after that block is ignored. To change the feed, make it again. They also refuse a feed without Proofly's bundle ID, and never fall back to a weaker check, so a lost update key cannot
 be replaced through an update. The feed gives the oldest macOS that the app runs on, so older Macs are not offered the update.
+
+An older feed that was signed for an earlier release stays valid. If someone serves it again, installed copies say "You're up to date!"
+and do not learn about the newer version. They never go back to an older version. After publishing, check that the public address
+serves the new feed.
 
 ## Try an update
 
@@ -81,8 +89,9 @@ a server on this Mac. It checks consent, focus, changed files, a paused download
 `IDLE_SECONDS=120` makes it wait until nobody uses the Mac, because its windows take the focus. `WORK=<new folder>` keeps the two versions,
 and `PARTS="refuse paused"` then runs only some of the parts again.
 
-To rehearse with the real keys, build versions A and B with `UPDATE_FEED=<test address>` added to the release build, so that A looks there
-for B. Only the feed at that address decides what A finds. Do not publish these builds: they never look at the public feed.
+To rehearse with the real keys, build versions A and B with `./build.sh --release --test-feed <address>`, so that A looks there for B, and make the
+feed with `make-feed.sh --test-feed <address>`. Do not publish these builds: they never look at the public feed. They are marked as test
+builds, and `make-feed.sh` refuses them without `--test-feed`.
 
 ## Keychain settings of this Mac
 

@@ -18,14 +18,35 @@ public enum UpdateRules {
 
     public static func allowUpdates(_ info: [String: Any]) -> Bool {
         guard let key = info["SUPublicEDKey"] as? String, Data(base64Encoded: key)?.count == 32,
-              let feed = (info["SUFeedURL"] as? String).flatMap(URL.init), isSafe(feed) else { return false }
+              let feed = (info["SUFeedURL"] as? String).flatMap(URL.init), isSafe(feed, isTest: info["ProoflyTestBuild"] as? Bool == true) else { return false }
         return required.allSatisfy { info[$0.key] as? NSNumber == $0.value } && forbidden.allSatisfy { info[$0] == nil }
     }
 
-    /// Plain HTTP is only for a test server on this Mac.
-    private static func isSafe(_ feed: URL) -> Bool {
-        feed.scheme == "https" && feed.host()?.isEmpty == false || feed.scheme == "http" && feed.host() == "127.0.0.1"
+    /// Plain HTTP is only for a test build and a server on this Mac.
+    private static func isSafe(_ feed: URL, isTest: Bool) -> Bool {
+        feed.scheme == "https" && feed.host()?.isEmpty == false || isTest && feed.scheme == "http" && feed.host() == "127.0.0.1"
     }
+}
+
+/// Whether the user allowed automatic checks. Only the answer saved by Proofly itself counts: Sparkle's own setting can also come from
+/// a launch argument or from settings for all apps, where nobody was asked.
+public struct UpdateConsent {
+    static let key = "checkForUpdates", sparkleKey = "SUEnableAutomaticChecks"
+    private let defaults: UserDefaults
+    private let domain: String
+
+    public init(defaults: UserDefaults, domain: String) {
+        self.defaults = defaults
+        self.domain = domain
+    }
+
+    /// Nil until the user answered.
+    public var answer: Bool? { defaults.persistentDomain(forName: domain)?[Self.key] as? Bool }
+    public func save(_ allowed: Bool) { defaults.set(allowed, forKey: Self.key) }
+    public func forgetSparkleSetting() { defaults.removeObject(forKey: Self.sparkleKey) }
+
+    /// A check that the user asked for needs no permission.
+    public func allows(byUser: Bool) -> Bool { byUser || answer == true }
 }
 
 /// The menu items about updates.

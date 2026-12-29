@@ -6,12 +6,12 @@
 # Makes its own keys, server, settings and bundle ID, and installs only in its own temporary folder. No key is left behind.
 # It cannot find, quit or replace another copy of Proofly, because Sparkle looks for the bundle ID and the path of the copy it runs in.
 # Its windows take the focus. Set IDLE_SECONDS=120 to wait until nobody has used the Mac for that long, and to stop when someone does.
-# Set WORK to a new folder to keep the two versions there, and PARTS to run only some of: consent focus refuse paused model.
+# Set WORK to a new folder to keep the two versions there, and PARTS to run only some of: libraries consent focus refuse paused model.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 model=${1-}
 [ -z "$model" ] || [ -f "$model" ] || { echo "There is no model at $model." >&2; exit 1; }
-PARTS=${PARTS:-consent focus refuse paused model}
+PARTS=${PARTS:-libraries consent focus refuse paused model}
 dir=$(mktemp -d)
 dir=$(cd "$dir" && pwd -P)
 work=${WORK:-$dir/work}
@@ -24,7 +24,7 @@ if [ ! -f "$work/id" ]; then
     mkdir -p "$work/repo/.build" "$work/www"
     id=proofly-update-test-$$
     port=$(/usr/bin/python3 -I -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
-    cp -R Package.swift Sources assets scripts build.sh "$work/repo/"
+    cp -R Package.swift Sources assets scripts build.sh update.env "$work/repo/"
     for cache in .build/llama-*/; do [ ! -d "$cache" ] || cp -R "${cache%/}" "$work/repo/.build/"; done
     git init -q --bare "$work/origin"
     git init -q "$work/repo"
@@ -38,7 +38,8 @@ if [ ! -f "$work/id" ]; then
         grep -qF -- "$3" "$1" || fail "could not change $(basename "$1")"
     }
     change "$work/repo/build.sh" "s/io\.github\.ayudovin\.proofly/$id/" "<string>$id</string>"
-    if grep -q 'io\.github\.ayudovin\.proofly' "$work/repo/build.sh"; then fail "the real bundle ID is still in build.sh"; fi
+    change "$work/repo/scripts/make-feed.sh" "s/io\.github\.ayudovin\.proofly/$id/g" "= $id ]"
+    if grep -q 'io\.github\.ayudovin\.proofly' "$work/repo/build.sh" "$work/repo/scripts/make-feed.sh"; then fail "the real bundle ID is still there"; fi
     change "$code/ProoflyCore/OldSettings.swift" "s/\"local\.proofly\.app\"/\"$id-old\"/" "bundleID = \"$id-old\""
     change "$code/ProoflyCore/ModelDownload.swift" "s|https://huggingface[^\"]*|http://127.0.0.1:$port/model.bin|" "$port/model.bin"
     change "$code/ProoflyCore/ModelDownload.swift" "s/size: 2_740_937_888/size: 40_000_000/" "40_000_000"
@@ -52,20 +53,41 @@ if [ ! -f "$work/id" ]; then
     keys=$work/repo/scripts/release-keys.sh
     printf '%s\n' "$password" "$password" | "$keys" create "$work/keys" > /dev/null
     printf '%s\n' "$password" | "$keys" restore "$work/keys/proofly-release-keys.backup" "$work/release.keychain-db" > /dev/null
-    export UPDATE_PUBLIC_KEY UPDATE_FEED=http://127.0.0.1:$port/appcast.xml RELEASE_KEYCHAIN=$work/release.keychain-db
-    UPDATE_PUBLIC_KEY=$(sed -n 's/^Public update key: *//p' "$work/keys/public.txt")
+    export RELEASE_KEYCHAIN=$work/release.keychain-db RELEASE_CERTIFICATE
+    RELEASE_CERTIFICATE=$(sed -n 's/^Certificate SHA-1: *//p' "$work/keys/public.txt")
+    feed=http://127.0.0.1:$port/appcast.xml
+    change "$work/repo/update.env" "s|^UPDATE_PUBLIC_KEY=.*|UPDATE_PUBLIC_KEY=$(sed -n 's/^Public update key: *//p' "$work/keys/public.txt")|" "="
     for version in "0.91 91 A" "0.92 92 B"; do
         read -r number build name <<< "$version"
         printf 'VERSION=%s\nBUILD=%s\n' "$number" "$build" > "$work/repo/version.env"
-        "$work/repo/build.sh" --release > "$dir/build.log" 2>&1 || { cat "$dir/build.log"; fail "building $name"; }
+        "$work/repo/build.sh" --release --test-feed "$feed" > "$dir/build.log" 2>&1 || { cat "$dir/build.log"; fail "building $name"; }
         mkdir "$work/$name"
         mv "$work/repo/build/Proofly.app" "$work/$name/"
     done
     hdiutil create -quiet -volname "$id" -srcfolder "$work/B" -format UDZO "$work/www/Proofly.dmg"
     mkdir "$work/feed"
     ln "$work/www/Proofly.dmg" "$work/feed/"
-    printf '%s\n' "$password" | "$keys" update-key "$work/keys/proofly-release-keys.backup" |
-        "$work/repo/scripts/make-feed.sh" "$work/feed" "http://127.0.0.1:$port" > "$dir/build.log" 2>&1 || { cat "$dir/build.log"; fail "making the feed"; }
+    make_feed() { printf '%s\n' "$password" | "$keys" update-key "$work/keys/proofly-release-keys.backup" 2>/dev/null | "$work/repo/scripts/make-feed.sh" "$@" "http://127.0.0.1:$port" > "$dir/build.log" 2>&1; }
+    no_feed() {  # what is wrong, text of the message, arguments for make-feed.sh
+        local what=$1 wanted=$2; shift 2
+        if make_feed "$@"; then fail "a feed for $what"; fi
+        grep -qF -- "$wanted" "$dir/build.log" || { cat "$dir/build.log"; fail "another message for $what"; }
+        [ ! -e "${!#}/appcast.xml" ] || fail "a feed for $what was left"
+    }
+    no_feed "a test build at the real address" "is a test build" "$work/feed"
+    no_feed "a test build with another address" "is not a test build for" --test-feed https://example.com/appcast.xml "$work/feed"
+    RELEASE_CERTIFICATE=0123456789012345678901234567890123456789 no_feed "another certificate" "not signed as Proofly" --test-feed "$feed" "$work/feed"
+    mkdir "$dir/bad" "$dir/bad/app" "$dir/bad/feed"
+    bad() { rm -f "$dir/bad/feed/"*; ditto -ck --keepParent "$dir/bad/app/Proofly.app" "$dir/bad/feed/Proofly.zip"; }
+    cp -R "$work/B/Proofly.app" "$dir/bad/app/"
+    codesign --force --sign - "$dir/bad/app/Proofly.app" 2>/dev/null; bad
+    no_feed "an app without the certificate" "not signed as Proofly" --test-feed "$feed" "$dir/bad/feed"
+    cp "$work/repo/update.env" "$dir/bad/update.env"
+    sed -i '' "s|^UPDATE_PUBLIC_KEY=.*|UPDATE_PUBLIC_KEY=$(openssl rand -base64 32)|" "$work/repo/update.env"
+    no_feed "another public update key" "another public update key" --test-feed "$feed" "$work/feed"
+    cp "$dir/bad/update.env" "$work/repo/update.env"
+    make_feed --test-feed "$feed" "$work/feed" || { cat "$dir/build.log"; fail "making the feed"; }
+    ok "a feed is made only for an app with the right ID, certificate, update key and feed address"
     # The same feed for another app, correctly signed.
     sed "s/>$id</>$id-other</" "$work/feed/appcast.xml" | sed '/<!-- sparkle-signatures:/,$d' > "$work/feed/other.xml"
     printf '%s\n' "$password" | "$keys" update-key "$work/keys/proofly-release-keys.backup" |
@@ -85,15 +107,15 @@ app=$dir/Applications/Proofly.app
 mine() { pgrep -f "^$dir/Applications/Proofly.app/$1" || true; }
 others() { ps -axo pid=,comm= | grep '/Contents/MacOS/Proofly$' | grep -vF "$dir" || true; }
 idle() { echo $(($(ioreg -c IOHIDSystem -d 4 -r | sed -n 's/.*"HIDIdleTime" = \([0-9]*\)$/\1/p' | head -1) / 1000000000)); }
-server= watcher=
 forget() {  # settings and caches of the test ID only
     defaults delete "$1" > /dev/null 2>&1 || true
     rm -rf ~/Library/Preferences/"$1".plist ~/Library/Caches/"$1" ~/Library/HTTPStorages/"$1" ~/Library/HTTPStorages/"$1".binarycookies ~/Library/WebKit/"$1" ~/Library/"Saved Application State/$1.savedState"
 }
 clean() {
-    [ -z "$watcher" ] || kill "$watcher" 2>/dev/null || true
+    # The server and every loop that watches something
+    # shellcheck disable=SC2046
+    kill $(jobs -p) 2>/dev/null || true
     stop_app
-    [ -z "$server" ] || kill "$server" 2>/dev/null || true
     /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -u "$app" > /dev/null 2>&1 || true
     forget "$id"; forget "$id-old"
     rm -rf "$dir"
@@ -111,13 +133,11 @@ mkdir "$dir/www" "$dir/Applications"
 cp "$work"/www/* "$dir/www/"
 touch "$dir/requests"
 /usr/bin/python3 -I scripts/update-test/server.py "$dir/www" "$dir/requests" "$port" &
-server=$!
 others_before=$(others)
 
 if [ -n "${IDLE_SECONDS-}" ]; then
     until [ "$(idle)" -ge "$IDLE_SECONDS" ]; do sleep 5; done
     (while [ "$(idle)" -ge 3 ]; do sleep 0.5; done; echo "FAIL stopped, because someone uses the Mac"; kill -TERM $$) &
-    watcher=$!
 fi
 
 until_true() {  # seconds, command
@@ -156,10 +176,12 @@ launch() {
     # Sparkle quits and replaces the app at this path with this ID. Both must be ours.
     [ "$(defaults read "$app/Contents/Info" CFBundleIdentifier)" = "$id" ] || fail "the copy has another bundle ID"
     local before; before=$(starts "${1:-0.91}")
-    open -n -g "$app"
+    # shellcheck disable=SC2086
+    open -n -g "$app" ${arguments:+--args $arguments}
     until_true 15 started "${1:-0.91}" "$before" || fail "the copy did not start"
     sed -n 's/.* start pid=\([0-9]*\) .*/\1/p' "$dir/app.log" | tail -1 >> "$dir/pids"
 }
+arguments=
 version() { defaults read "$app/Contents/Info" CFBundleShortVersionString; }
 quit() { tell quit; until_true 10 gone || fail "the copy did not quit"; }
 gone() { [ -z "$(mine '')" ]; }
@@ -190,6 +212,24 @@ P
 }
 part() { case " $PARTS " in *" $1 "*) ;; *) return 1 ;; esac; }
 
+# --- Libraries
+
+if part libraries; then
+    fresh
+    defaults write "$id" modelPath "$dir/none.gguf"
+    helper=$app/Contents/Helpers/llama-server
+    open -g -n -W --stdout "$dir/output" "$app" --args --check "I has a apple"
+    grep -q "Model file not found" "$dir/output" || fail "Proofly does not start with its libraries"
+    "$helper" --version > /dev/null 2>&1 || fail "llama-server does not start with its libraries"
+    # The same libraries with another signature. Neither program gets as far as running its own code.
+    codesign --force --sign - "$app/Contents/Frameworks/Sparkle.framework/Versions/B/Sparkle" "$app/Contents/Helpers/libggml.1.dylib" 2>/dev/null
+    for program in "$app/Contents/MacOS/Proofly" "$helper"; do
+        if (ulimit -c 0; "$program" --version) > "$dir/output" 2>&1; then fail "$(basename "$program") starts with other libraries"; fi
+        grep -q "not valid for use in process" "$dir/output" || { cat "$dir/output"; fail "$(basename "$program") stops for another reason"; }
+    done
+    ok "Proofly and llama-server load only the libraries that were signed with them"
+fi
+
 # --- Consent
 
 if part consent; then
@@ -207,6 +247,9 @@ if part consent; then
     press "Don’t Check"; sleep 6
     quit; launch; sleep 6
     if shows "Check for updates automatically?"; then fail "Sparkle asks again"; fi
+    # Sparkle's own settings are not an answer, also while the copy runs
+    defaults write "$id" SUEnableAutomaticChecks -bool true; sleep 4
+    [ "$(cat "$dir/requests")" = "" ] || fail "Sparkle's setting replaces the no"
     offers "[ ] Check for Updates Automatically" || fail "the switch is on after no"
     [ "$(cat "$dir/requests")" = "" ] || fail "a request after no"
     [ -z "$(connections)" ] || fail "a connection without consent: $(connections)"
@@ -226,7 +269,18 @@ if part consent; then
     [ "$(requests appcast.xml)" = 2 ] || fail "switching it on made $(requests appcast.xml) requests in total"
     quit; plain_requests
     ok "the switch in the menu allows checks"
-    fresh; launch; quit; launch
+    fresh
+    for setting in "SUEnableAutomaticChecks -bool true" "SUSendProfileInfo -bool true" "SUHasLaunchedBefore -bool true" "SUFeedURL http://127.0.0.1:$port/other.xml"; do
+        # shellcheck disable=SC2086
+        defaults write "$id" $setting
+    done
+    arguments="-SUEnableAutomaticChecks YES -checkForUpdates YES -SUSendProfileInfo YES -SUFeedURL http://127.0.0.1:$port/other.xml"
+    launch; sleep 5
+    offers "[ ] Check for Updates Automatically" || fail "a launch argument switches automatic checks on: $answer"
+    [ "$(cat "$dir/requests")" = "" ] || fail "settings or launch arguments start a check: $(cat "$dir/requests")"
+    quit; arguments=; launch; sleep 3
+    [ "$(cat "$dir/requests")" = "" ] || fail "settings start a check: $(cat "$dir/requests")"
+    ok "settings and launch arguments for Sparkle do not replace the question"
     press "Check Automatically"
     until_true 10 offers "Update Available" || fail "no check after yes: $answer"
     [ "$(requests appcast.xml)" = 1 ] && [ "$(requests Proofly.dmg)" = 0 ] || fail "wrong requests after yes: $(cat "$dir/requests")"
@@ -242,7 +296,7 @@ if part focus; then
     # No app can take the focus then, so the test would pass without a reason.
     if ioreg -n Root -d 1 -a | grep -A1 CGSSessionScreenIsLocked | grep -q '<true/>'; then fail "the screen is locked, so the focus cannot be tested"; fi
     fresh
-    defaults write "$id" SUEnableAutomaticChecks -bool true
+    defaults write "$id" checkForUpdates -bool true
     launch  # never checked before, so it checks right away, which is when Sparkle would take the focus
     until_true 15 offers "Update Available: Proofly 0.92…" || fail "no menu item for the update: $answer"
     sleep 1; tell windows
@@ -288,7 +342,7 @@ if part refuse; then
     # Sparkle would accept it after 20 days of failures
     defaults read "$id" SUInitialFailedFeedSigningValidationDate > /dev/null 2>&1 && fail "Sparkle remembers the failure, so it may accept the feed later"
     defaults write "$id" SUInitialFailedFeedSigningValidationDate -date "$(date -u -v-60d '+%Y-%m-%d %H:%M:%S +0000')"
-    quit; defaults write "$id" SUEnableAutomaticChecks -bool false; launch
+    quit; defaults write "$id" checkForUpdates -bool false; launch
     tell "choose Check for Updates…"
     refused "a changed feed after 60 days of failures" "feed is improperly signed"
     sed '/<!-- sparkle-signatures:/,$d' "$work/feed/appcast.xml" > "$dir/www/appcast.xml"
@@ -299,7 +353,7 @@ if part refuse; then
     refused "a correctly signed feed of another app" "error occurred while parsing the update feed"
     # By itself, it stays silent
     set_feed; sed -i '' 's|<title>0.92</title>|<title>0.93</title>|' "$dir/www/appcast.xml"
-    quit; defaults write "$id" SUEnableAutomaticChecks -bool true; defaults delete "$id" SULastCheckTime
+    quit; defaults write "$id" checkForUpdates -bool true; defaults delete "$id" SULastCheckTime
     seen=$(requests appcast.xml); taken=$(focus)
     launch; checked() { [ "$(requests appcast.xml)" -gt "$seen" ]; }
     until_true 10 checked || fail "no automatic check"
@@ -309,7 +363,7 @@ if part refuse; then
     ok "an automatic check of a changed feed is silent"
     set_feed; tell "choose Check for Updates…"
     until_true 10 shows "Install Update" || fail "the right feed no longer works: $answer"
-    tell close; quit
+    tell close; quit; plain_requests
 fi
 
 # --- A paused download

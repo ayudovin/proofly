@@ -106,7 +106,7 @@ the menu bar and uncheck **Check in *app name***. The same item turns it back on
 - The model server listens on `127.0.0.1` only and requires a random key generated at each launch.
 - Proofly downloads the model from Hugging Face when you click Download. If you allow update checks, it asks GitHub about once a day
   whether there is a new version, and downloads an update when you agree. GitHub can see your IP address, your preferred language
-  and the version of Proofly. Your text is never sent.
+  and the versions of Proofly and its update component. Your text is never sent.
 - Your text is not logged or written to disk. Recent suggestions are kept in memory until you quit.
 - Fields that macOS marks as secure, such as passwords, are skipped. Known terminals, code editors and password managers are off by default;
   [turn Proofly off](#use) yourself in any other app with private text.
@@ -174,7 +174,7 @@ build/Proofly.app/Contents/MacOS/Proofly --paste-check             # replace in 
 **Version:** `version.env` holds the version and the build number, and nothing else sets them. Raise both for every release.
 
 **Releases:** `./build.sh --release` signs with the release certificate and stops without it. See [Releasing](docs/releasing.md).
-You do not need any certificate or key for an ordinary `./build.sh`. Without a public update key, updates are switched off.
+You do not need any certificate or key for an ordinary `./build.sh`. Only release builds look for updates.
 
 **Adding a language:** add it to `Language.enabled` in `Language.swift` and give it a few worked examples in
 `Prompts.examples`. Check the results on sentences that are not in the examples.

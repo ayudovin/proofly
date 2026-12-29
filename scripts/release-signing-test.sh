@@ -17,7 +17,7 @@ before=$(keychain_settings || true)
 password="a; \$b \`c\` #$(openssl rand -hex 12)"
 keys=$dir/repo/scripts/release-keys.sh
 mkdir "$dir/repo"
-cp -R Package.swift Sources assets scripts build.sh "$dir/repo/"
+cp -R Package.swift Sources assets scripts build.sh update.env "$dir/repo/"
 # Use llama.cpp from an earlier build instead of downloading it again.
 mkdir "$dir/repo/.build"
 for cache in .build/llama-*/; do [ ! -d "$cache" ] || cp -R "${cache%/}" "$dir/repo/.build/"; done
@@ -32,8 +32,10 @@ stops() {  # text the output must have, name of the check, command. Standard inp
     case "$output" in *"$wanted"*) ok "$name" ;; *) fail "$name: $output" ;; esac
 }
 version() { printf 'VERSION=%s\nBUILD=%s\n' "$1" "$2" > "$dir/repo/version.env"; }
-public_key=
-release() { RELEASE_KEYCHAIN=$1 UPDATE_PUBLIC_KEY=$public_key "$dir/repo/build.sh" --release; }
+release() { local keychain=$1; shift; RELEASE_KEYCHAIN=$keychain "$dir/repo/build.sh" --release "$@"; }
+# A throwaway key for this copy, where the real one is in the repository
+use_update_key() { sed -i '' "s|^UPDATE_PUBLIC_KEY=.*|UPDATE_PUBLIC_KEY=$1|" "$dir/repo/update.env"; }
+use_update_key ""
 
 # Keys
 output=$(printf '%s\n' "$password" "$password" | "$keys" create "$dir/keys" 2>&1) || fail "creating keys: $output"
@@ -70,11 +72,17 @@ stops "exactly one certificate" "a release with an empty keychain stops" release
 [ ! -e "$dir/repo/build" ] || fail "a refused release left an app"
 
 stops "needs the public update key" "a release without the update key stops" release "$dir/one.keychain-db"
-public_key=c2hvcnQ= stops "not a public update key" "a release with a wrong update key stops" release "$dir/one.keychain-db"
-UPDATE_FEED=http://example.com/appcast.xml public_key=$(sed -n 's/^Public update key: *//p' "$dir/keys/public.txt") \
-    stops "must start with https" "a release with an unsafe feed address stops" release "$dir/one.keychain-db"
-[ ! -e "$dir/repo/build" ] || fail "a refused release left an app"
+use_update_key c2hvcnQ=
+stops "not a public update key" "a release with a malformed update key stops" release "$dir/one.keychain-db"
 public_key=$(sed -n 's/^Public update key: *//p' "$dir/keys/public.txt")
+use_update_key "$public_key"
+UPDATE_PUBLIC_KEY=$update_key stops "is not the key in update.env" "a release with another update key stops" release "$dir/one.keychain-db"
+if refused=$(UPDATE_PUBLIC_KEY=$update_key release "$dir/one.keychain-db" 2>&1); then fail "it went on"; fi
+case "$refused" in *"$update_key"*) fail "a refused update key was printed" ;; esac
+stops "must start with https" "a test build with an unsafe feed address stops" release "$dir/one.keychain-db" --test-feed http://example.com/appcast.xml
+UPDATE_FEED=https://example.com/appcast.xml  # must have no effect
+export UPDATE_FEED
+[ ! -e "$dir/repo/build" ] || fail "a refused release left an app"
 
 # Two releases, the second with a restored certificate
 "$dir/repo/build.sh" > "$dir/log" 2>&1 || { cat "$dir/log"; fail "ordinary build"; }
@@ -112,6 +120,7 @@ ok "all programs have the hardened runtime, and only Proofly and llama-server ha
 setting() { plutil -extract "$2" raw -o - "$1/Contents/Info.plist" 2>/dev/null; }
 [ "$(setting "$dir/two.app" SUPublicEDKey)" = "$public_key" ] && [ "$(setting "$dir/two.app" SUFeedURL)" = "https://github.com/ayudovin/proofly/releases/latest/download/appcast.xml" ] ||
     fail "a release has no updates, or from another address"
+[ -z "$(setting "$dir/two.app" ProoflyTestBuild)" ] || fail "a release is marked as a test build"
 if grep -q "<key>SU" "$dir/adhoc.app/Contents/Info.plist"; then fail "a build without an update key has settings for updates"; fi
 [ ! -e "$sparkle/XPCServices" ] && [ ! -e "$sparkle/Versions/B/XPCServices" ] || fail "Sparkle's XPC services are in the app"
 [ "$(otool -l "$dir/two.app/Contents/MacOS/Proofly" | sed -n 's/^ *path \(.*\) (offset.*/\1/p' | sort | tr '\n' ' ')" = "/usr/lib/swift @executable_path/../Frameworks " ] ||
@@ -129,7 +138,7 @@ PATH=$dir/ignores:$PATH stops "does not use the private keychain list" "restorin
 PATH=$dir/changes:$PATH stops "changed while this ran" "a release stops if the real settings change" release "$dir/two.keychain-db"
 [ ! -e "$dir/repo/build/Proofly.app" ] && [ ! -e "$dir/three.keychain-db" ] || fail "a stopped script left its result"
 
-RELEASE_KEYCHAIN=$dir/two.keychain-db UPDATE_PUBLIC_KEY=$public_key "$dir/repo/build.sh" --release > "$dir/log" 2>&1 &
+RELEASE_KEYCHAIN=$dir/two.keychain-db "$dir/repo/build.sh" --release > "$dir/log" 2>&1 &
 job=$!
 for _ in $(seq 100); do if compgen -G "$dir/tmp/proofly-home.*" > /dev/null; then break; fi; sleep 0.1; done
 compgen -G "$dir/tmp/proofly-home.*" > /dev/null || fail "the release did not start"
