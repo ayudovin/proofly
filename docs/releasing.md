@@ -72,7 +72,7 @@ Put only the update file, a disk image or a zip with Proofly inside, into a new 
 
 Installed copies refuse an update file or a feed that was changed after this, also if the change only adds a space. To change the feed,
 make it again. They also refuse a feed without Proofly's bundle ID, and never fall back to a weaker check, so a lost update key cannot
-be replaced through an update.
+be replaced through an update. The feed gives the oldest macOS that the app runs on, so older Macs are not offered the update.
 
 ## Try an update
 

@@ -15,6 +15,6 @@ trap 'exit 1' INT TERM HUP
 # generate_appcast compares the key with the one inside the app, and copies the app's bundle ID into the feed.
 # It keeps unpacked apps in the user's caches, so it gets a folder of its own for them.
 CFFIXED_USER_HOME=$cache "$tools/generate_appcast" --ed-key-file - --maximum-deltas 0 --download-url-prefix "${2%/}/" "$1"
-for wanted in "<sparkle:bundleIdentifier>" "sparkle:edSignature=" "sparkle-signatures"; do
+for wanted in "<sparkle:bundleIdentifier>" "<sparkle:minimumSystemVersion>" "sparkle:edSignature=" "sparkle-signatures"; do
     grep -q -e "$wanted" "$1/appcast.xml" || { echo "The feed has no $wanted, so Proofly would refuse it." >&2; rm -f "$1/appcast.xml"; exit 1; }
 done

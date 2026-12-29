@@ -75,6 +75,9 @@ if [ ! -f "$work/id" ]; then
     ok "built versions A and B, signed with throwaway keys"
 fi
 read -r id port < "$work/id"
+oldest=$(defaults read "$work/B/Proofly.app/Contents/Info" LSMinimumSystemVersion)
+[ "$oldest" = 15.0 ] && grep -q "<sparkle:minimumSystemVersion>$oldest</sparkle:minimumSystemVersion>" "$work/feed/appcast.xml" ||
+    fail "the feed does not give the app's oldest macOS, $oldest"
 
 # --- Running a copy
 
