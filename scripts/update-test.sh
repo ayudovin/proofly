@@ -203,7 +203,9 @@ part() { case " $PARTS " in *" $1 "*) ;; *) return 1 ;; esac; }
 # --- The place it runs in
 
 if part place; then
-    fresh; launch; sleep 1; tell windows
+    fresh
+    defaults write "$id" SUEnableAutomaticChecks -bool false  # or Sparkle asks at the second launch
+    launch; sleep 1; tell windows
     [ "$answer" = "" ] || fail "a window at launch in a normal folder: $answer"
     quit
     ok "no warning in a normal folder"
