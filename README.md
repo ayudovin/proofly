@@ -47,11 +47,14 @@ Type a few words in English and pause for about a second. When a suggestion appe
 | --- | --- |
 | `⌃⌥F` | Fix mistakes |
 | `⌃⌥G` | Use better version |
-| `⌃⌥⌫` | Dismiss |
+| `⌃⌥⌫` | Dismiss the suggestion, or close a notice |
 
 Both versions show what would change: removed words are crossed out, new ones are green. Scroll inside the popup if a long suggestion does not fit:
 
 <img src="docs/popup-long.png" width="620" alt="Proofly popup with a long suggestion: the better version scrolls and all buttons stay visible">
+
+If Proofly cannot confirm a replacement, a notice offers **Copy Suggestion** or **Restore Previous Clipboard**. Drag the notice if it is in
+the way. It stays until you use or close it, and new suggestions wait until then.
 
 The menu bar icon lets you turn Proofly off, for one app or everywhere, and start it at login.
 "Try It Out…" opens a window that works without the permission.

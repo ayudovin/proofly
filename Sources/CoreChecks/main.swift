@@ -77,6 +77,28 @@ let displays = [CGRect(x: 0, y: 0, width: 1512, height: 982), CGRect(x: 1512, y:
 check("finds the display, also for an empty rectangle", PopupLayout.screen(for: CGRect(x: 2000, y: 500, width: 0, height: 0), in: displays) == 1
     && PopupLayout.screen(for: CGRect(x: 40, y: -30, width: 5, height: 10), in: displays) == 0 && PopupLayout.screen(for: .zero, in: []) == nil)
 
+// What the popup shows: suggestions, and notices about a replacement.
+var queue = PopupQueue<String, String>()
+check("takes no shortcut while nothing is shown", queue.shortcuts.isEmpty)
+queue.set("suggestion")
+check("a suggestion takes all shortcuts", queue.shortcuts == [.fix, .improve, .dismiss])
+queue.add("copy 1")
+check("a notice comes before a suggestion and takes only its close shortcut", queue.notice == "copy 1" && queue.shortcuts == [.dismiss])
+queue.set("newer")
+queue.add("copy 2")
+queue.add("restore", first: true)
+check("notices are not replaced, and restoring comes first", queue.notices == ["restore", "copy 1", "copy 2"])
+queue.removeNotices { $0 == "restore" }
+queue.closeNotice()
+check("closing a notice shows the next one", queue.notice == "copy 2" && queue.suggestion == "newer")
+queue.closeNotice()
+check("closing the last notice shows the newest suggestion", queue.notice == nil && queue.suggestion == "newer" && queue.shortcuts.count == 3)
+queue.add("copy 3")
+queue.set(nil)
+queue.closeNotice()
+queue.closeNotice()
+check("an outdated suggestion does not come back", queue.suggestion == nil && queue.shortcuts.isEmpty)
+
 check("detects English", Language.detect("The meeting starts at five tomorrow") == .english)
 check("detects misspelled English", Language.detect("I has went to teh store yestarday") == .english)
 check("ignores Russian", Language.detect("Привет, как у тебя дела сегодня") == nil)
