@@ -142,6 +142,7 @@ check("rejects an answer instead of a fix", Prompts.accept("Paris, of course!!!"
 check("rejects runaway output", Prompts.accept(String(repeating: "a ", count: 99), for: "short text here", kind: .improve) == nil)
 
 checkReplacement()
+await checkPasteKey()
 
 // Downloads, against a local server.
 let model = Data((0..<3_000_000).map { UInt8(truncatingIfNeeded: $0 &* 31 ^ ($0 >> 8)) })

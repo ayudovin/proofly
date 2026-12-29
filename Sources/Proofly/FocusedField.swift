@@ -106,7 +106,8 @@ extension FocusedField: ReplaceableField {
 
     func pressPaste() -> Bool {
         let source = CGEventSource(stateID: .combinedSessionState)
-        let events = [true, false].compactMap { CGEvent(keyboardEventSource: source, virtualKey: 9, keyDown: $0) }  // V
+        let key = PasteKey.current()
+        let events = [true, false].compactMap { CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: $0) }
         guard events.count == 2 else { return false }
         for event in events {
             event.flags = .maskCommand
