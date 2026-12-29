@@ -3,7 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "Proofly",
-    platforms: [.macOS(.v14)],
+    platforms: [.macOS("15.0")],
     targets: [
         .target(name: "ProoflyCore"),
         .executableTarget(name: "Proofly", dependencies: ["ProoflyCore"]),

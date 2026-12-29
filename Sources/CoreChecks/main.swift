@@ -140,5 +140,7 @@ problem = await stopped.value
 check("can be cancelled and keeps its progress", problem is CancellationError && (saved("f", "m.gguf.part")?.count ?? 0) > 0)
 try? FileManager.default.removeItem(at: scratch)
 
+checkOldSettings()
+
 print(failures == 0 ? "All checks passed" : "\(failures) failed")
 exit(failures == 0 ? 0 : 1)
