@@ -61,8 +61,8 @@ printf '#!/bin/sh\ncat "%s/folders"\n' "$dir/processes" > "$dir/tools/lsof"
 cat > "$dir/tools/swift" <<S
 #!/bin/sh
 [ "\$1" != package ] || echo "Getting Sparkle's tools"
-# Filling new caches takes a while, so all parts share them. The dry run and release-signing-test.sh use the real ones.
-[ "\$1" = build ] || [ -z "\$NEW_CACHES" ] || [ -L "\$NEW_CACHES/modules" ] || { rm -rf "\$NEW_CACHES/modules"; mkdir -p "$SHARED/new-caches/modules"; ln -s "$SHARED/new-caches/modules" "\$NEW_CACHES/modules"; }
+# Filling new caches takes a while, so these calls share them. The dry run and release-signing-test.sh use the real ones.
+[ "\$1" = build ] || export CLANG_MODULE_CACHE_PATH="$SHARED/new-caches/modules"
 [ "\$1" = build ] || exec /usr/bin/swift "\$@"
 until mkdir "$SHARED/lock" 2> /dev/null; do sleep 0.2; done
 trap 'rmdir "$SHARED/lock"' EXIT
