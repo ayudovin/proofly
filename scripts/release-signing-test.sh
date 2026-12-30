@@ -192,7 +192,8 @@ setting() { local value; if value=$(plutil -extract "$2" raw -o - "$1/Contents/I
 if grep -q "<key>SU" "$dir/adhoc.app/Contents/Info.plist"; then fail "a build without an update key has settings for updates"; fi
 [ ! -e "$sparkle/XPCServices" ] && [ ! -e "$sparkle/Versions/B/XPCServices" ] || fail "Sparkle's XPC services are in the app"
 paths=$(otool -l "$dir/two.app/Contents/MacOS/Proofly" | sed -n 's/^ *path \(.*\) (offset.*/\1/p' | LC_ALL=C sort | tr '\n' ' ')
-[ "$paths" = "/usr/lib/swift @executable_path/../Frameworks " ] || fail "Proofly looks for libraries outside of the app: $paths"
+# The folder of macOS is there only with some versions of Swift.
+case "$paths" in "@executable_path/../Frameworks "|"/usr/lib/swift @executable_path/../Frameworks ") ;; *) fail "Proofly looks for libraries outside of the app: $paths" ;; esac
 [ -s "$dir/two.app/Contents/Resources/Sparkle-LICENSE.txt" ] || fail "Sparkle's licence is missing"
 ok "a release has the update key and the feed address, an ordinary build has neither, and variables change neither"
 mkdir "$dir/feed"
