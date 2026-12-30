@@ -172,6 +172,8 @@ To avoid this, build with your own certificate: `SIGN_IDENTITY="Apple Developmen
 **The menu says "Proofly was changed or is damaged".** Proofly checks its own files and signature each time it starts the model. If you built
 it again while it was running, quit it and open the new build. Otherwise install or build it again. To see which file is meant:
 `codesign --verify --deep --strict --verbose=2 build/Proofly.app`
+If it only mentions Finder information or a resource fork, for example after you gave Proofly its own icon, that is not the reason: Proofly
+ignores both.
 
 **Use another model.** Any GGUF chat model that llama.cpp supports can be tried:
 `defaults write io.github.ayudovin.proofly modelPath /path/to/model.gguf`
