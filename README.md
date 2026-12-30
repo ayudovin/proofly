@@ -173,7 +173,7 @@ To avoid this, build with your own certificate: `SIGN_IDENTITY="Apple Developmen
 it again while it was running, quit it and open the new build. Otherwise install or build it again. To see which file is meant:
 `codesign --verify --deep --strict --verbose=2 build/Proofly.app`
 If it only mentions Finder information or a resource fork, for example after you gave Proofly its own icon, that is not the reason: Proofly
-ignores both.
+ignores both. This check was tested only on macOS 27.3.1.
 
 **Use another model.** Any GGUF chat model that llama.cpp supports can be tried:
 `defaults write io.github.ayudovin.proofly modelPath /path/to/model.gguf`

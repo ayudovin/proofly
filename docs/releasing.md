@@ -4,6 +4,8 @@ macOS ties the permission to read text in other apps to an app's signature. Ever
 self-signed certificate, so an update keeps the permission. Apple has not checked this certificate, and macOS lists it as not trusted.
 That is expected: do not add it to the trusted certificates.
 
+What this page says about how installed copies protect themselves was tested on a real Mac only with macOS 27.3.1.
+
 ## Create the keys, once
 
 ```sh
