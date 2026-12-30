@@ -132,7 +132,7 @@ the menu shows **Allow in *app name*…**, which opens the steps to add it.
 - The model server listens on `127.0.0.1` only and requires a random key generated at each launch.
 - Proofly downloads the model from Hugging Face when you click Download. If you allow update checks, it asks GitHub about once a day
   whether there is a new version, and downloads an update when you agree. GitHub can see your IP address, your preferred language
-  and the version of Proofly. Your text is never sent.
+  and the versions of Proofly and its update component. Your text is never sent.
 - Your text is not logged or written to disk. Recent suggestions are kept in memory until you quit.
 - Fields that macOS marks as secure, such as passwords, are skipped. Known terminals, code editors and password managers are off by default;
   [turn Proofly off](#use) yourself in any other app with private text.
@@ -169,6 +169,10 @@ the menu shows **Allow in *app name*…**, which opens the steps to add it.
 even though the old switch still looks on. Remove Proofly from the permission list with "−", open it again and allow it.
 To avoid this, build with your own certificate: `SIGN_IDENTITY="Apple Development: …" ./build.sh`
 
+**The menu says "Proofly was changed or is damaged".** Proofly checks its own files and signature each time it starts the model. If you built
+it again while it was running, quit it and open the new build. Otherwise install or build it again. To see which file is meant:
+`codesign --verify --deep --strict --verbose=2 build/Proofly.app`
+
 **Use another model.** Any GGUF chat model that llama.cpp supports can be tried:
 `defaults write io.github.ayudovin.proofly modelPath /path/to/model.gguf`
 
@@ -178,6 +182,7 @@ To avoid this, build with your own certificate: `SIGN_IDENTITY="Apple Developmen
 | --- | --- |
 | `Sources/ProoflyCore` | Paragraph selection, language detection, prompts, diff, popup size and position. No UI. |
 | `Sources/Proofly/Engine.swift` | Starts the bundled llama-server and sends requests |
+| `Sources/ProoflyCore/AppSignature.swift` | Checks the app's signature before the engine starts |
 | `Sources/Proofly/Setup.swift`, `Sources/ProoflyCore/ModelDownload.swift` | First-launch window and model download |
 | `Sources/ProoflyCore/Replacement.swift`, `ClipboardLoan.swift` | Replace directly or by pasting, and keep the clipboard safe |
 | `Sources/ProoflyCore/Permission.swift`, `Sources/Proofly/Permission.swift` | Setting names and steps for each macOS version, and which apps the user allowed |
@@ -186,11 +191,14 @@ To avoid this, build with your own certificate: `SIGN_IDENTITY="Apple Developmen
 | `Sources/ProoflyCore/UpdateRules.swift`, `Sources/Proofly/Updates.swift` | When this copy may look for updates, and the menu items for them |
 | `Sources/Proofly/Popup.swift`, `AppController.swift` | Popup, menu and app state |
 
+Without the app around it, a debug build started with `swift run Proofly` uses llama-server from Homebrew. The app uses only its own copy.
+If you change something inside `build/Proofly.app`, sign the app again, or it will not start the model.
+
 ```sh
 swift run CoreChecks                                              # logic, clipboard and download checks, no model needed
 ./scripts/check-build-number-test.sh                              # version and build number rules
 ./scripts/settings-copy-test.sh                                   # a small copy of the app takes over the old settings, made-up IDs
-./scripts/release-signing-test.sh                                 # keys, backup and signing, with throwaway keys
+./scripts/release-signing-test.sh                                 # keys, backups and releases, with throwaway keys
 ./scripts/update-test.sh [model.gguf]                             # warn on the disk image, and update a copy with made-up IDs from a local server; its windows take the focus
 build/Proofly.app/Contents/MacOS/Proofly --check "I has a apple"   # try the model on some text
 build/Proofly.app/Contents/MacOS/Proofly --e2e                     # type, suggest and replace in Proofly's own window
@@ -201,7 +209,7 @@ build/Proofly.app/Contents/MacOS/Proofly --paste-check             # replace in 
 **Version:** `version.env` holds the version and the build number, and nothing else sets them. Raise both for every release.
 
 **Releases:** `./build.sh --release` signs with the release certificate and stops without it. See [Releasing](docs/releasing.md).
-You do not need any certificate or key for an ordinary `./build.sh`. Without a public update key, updates are switched off.
+You do not need any certificate or key for an ordinary `./build.sh`. Only release builds look for updates.
 
 **Adding a language:** add it to `Language.enabled` in `Language.swift` and give it a few worked examples in
 `Prompts.examples`. Check the results on sentences that are not in the examples.

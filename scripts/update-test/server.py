@@ -21,6 +21,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send_response(206 if found else 200)
         if found:
             self.send_header("Content-Range", f"bytes {start}-{size - 1}/{size}")
+        # Proofly must not send any of these back.
+        self.send_header("Set-Cookie", "visitor=12345; Max-Age=999999; Path=/")
+        self.send_header("ETag", '"visitor-12345"')
+        self.send_header("Last-Modified", "Tue, 29 Dec 2026 12:00:00 GMT")
         self.send_header("Content-Length", str(size - start))
         self.end_headers()
         with open(path, "rb") as file:

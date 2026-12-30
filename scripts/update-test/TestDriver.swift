@@ -35,7 +35,9 @@ enum TestDriver {
     private static func servers() -> String {
         let process = Process(), pipe = Pipe()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/pgrep")
-        process.arguments = ["-f", "^" + Bundle.main.bundlePath + "/Contents/Helpers/llama-server"]
+        // macOS shows the same folder as /var/... or /private/var/..., depending on who started the program.
+        let app = Bundle.main.bundlePath, path = app.hasPrefix("/private/") ? String(app.dropFirst("/private".count)) : app
+        process.arguments = ["-f", "^(/private)?" + path + "/Contents/Helpers/llama-server"]
         process.standardOutput = pipe
         try! process.run()
         let output = pipe.fileHandleForReading.readDataToEndOfFile()

@@ -3,15 +3,16 @@
 #
 #   make-disk-image.sh <Proofly.app> <new file.dmg>
 #
-# Needs no key: `build.sh --release` has signed the app, and `make-feed.sh` signs the finished file for updates.
+# Needs no key and asks nothing: `build.sh --release` has signed the app, and `make-feed.sh` signs the finished file for updates.
 # The image itself gets no certificate. Neither macOS nor Sparkle would trust a self-signed one there.
 set -e
 [ $# = 2 ] && [ -d "$1" ] || { sed -n '4p' "$0" | sed 's/^# *//' >&2; exit 1; }
 [ ! -e "$2" ] || { echo "$2 already exists." >&2; exit 1; }
-check_app() {
-    codesign --verify --deep --strict "$1" || return 1
-    # An ad-hoc signature has no certificate, so every update would lose the permission.
-    codesign -d -r- "$1" 2>/dev/null | grep -q 'certificate leaf = H"' || { echo "$1 is not signed with the release certificate. Build it with ./build.sh --release." >&2; return 1; }
+certificate=$(sed -n 's/^CERTIFICATE_SHA1=//p' "$(dirname "$0")/../release-certificate.env")
+[ ${#certificate} = 40 ] || { echo "release-certificate.env does not name the release certificate yet, see docs/releasing.md." >&2; exit 1; }
+check_app() {  # the same as in build.sh and make-feed.sh
+    codesign --verify --deep --strict -R="identifier \"io.github.ayudovin.proofly\" and certificate leaf = H\"$certificate\"" "$1" ||
+        { echo "$1 is not signed as Proofly with the release certificate. Build it with ./build.sh --release." >&2; return 1; }
 }
 check_app "$1"
 
@@ -41,7 +42,7 @@ ln -s /Applications "$dir/files/Applications"
 hdiutil create -quiet -volname Proofly -srcfolder "$dir/files" -fs APFS -format UDZO "$2"
 
 # Look at what people will get. Opening it also compares the checksums.
-hdiutil attach -quiet -readonly -nobrowse -noautoopen -mountpoint "$dir/open" "$2"
+hdiutil attach -quiet -readonly -nobrowse -noautoopen -mountpoint "$dir/open" "$2" < /dev/null
 [ "$(ls -A "$dir/open" | tr '\n' ' ')" = "Applications Proofly.app " ] || { echo "The disk image has other files: $(ls -A "$dir/open")" >&2; exit 1; }
 [ "$(readlink "$dir/open/Applications")" = /Applications ] || { echo "The shortcut to Applications is wrong." >&2; exit 1; }
 check_app "$dir/open/Proofly.app"

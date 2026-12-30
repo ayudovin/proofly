@@ -23,9 +23,30 @@ func checkUpdates() {
     })
     check("updates are off if the app answers for the user or offers a system profile",
           !allowed(["SUEnableAutomaticChecks": true]) && !allowed(["SUEnableAutomaticChecks": false]) && !allowed(["SUEnableSystemProfiling": true]))
-    check("the feed needs HTTPS, except from this Mac",
+    check("the feed needs HTTPS, except from this Mac in a test build",
           !allowed(["SUFeedURL": NSNull()]) && !allowed(["SUFeedURL": "http://example.com/appcast.xml"]) && !allowed(["SUFeedURL": "https:///appcast.xml"])
-              && !allowed(["SUFeedURL": "http://127.0.0.1.example.com/appcast.xml"]) && allowed(["SUFeedURL": "http://127.0.0.1:8000/appcast.xml"]))
+              && !allowed(["SUFeedURL": "http://127.0.0.1.example.com/appcast.xml"]) && !allowed(["SUFeedURL": "http://127.0.0.1:8000/appcast.xml"])
+              && allowed(["SUFeedURL": "http://127.0.0.1:8000/appcast.xml", "ProoflyTestBuild": true])
+              && !allowed(["SUFeedURL": "http://example.com/appcast.xml", "ProoflyTestBuild": true]))
+
+    // A path as the name keeps the file out of ~/Library/Preferences.
+    let folder = FileManager.default.temporaryDirectory.appending(path: "proofly-checks-\(UUID().uuidString)")
+    try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let name = folder.appending(path: "consent").path, defaults = UserDefaults(suiteName: name)!
+    let consent = UpdateConsent(defaults: defaults, domain: name)
+    check("without an answer, only the user can start a check", consent.answer == nil && !consent.allows(byUser: false) && consent.allows(byUser: true))
+    defaults.set(true, forKey: "SUEnableAutomaticChecks")
+    defaults.setVolatileDomain(["checkForUpdates": true, "SUEnableAutomaticChecks": true], forName: UserDefaults.argumentDomain)
+    check("Sparkle's setting and launch arguments are not an answer", consent.answer == nil && !consent.allows(byUser: false))
+    consent.save(false)
+    check("a launch argument does not replace a no", consent.answer == false && !consent.allows(byUser: false) && consent.allows(byUser: true))
+    defaults.setVolatileDomain([:], forName: UserDefaults.argumentDomain)
+    consent.forgetSparkleSetting()
+    check("Sparkle's setting can be removed", defaults.object(forKey: "SUEnableAutomaticChecks") == nil && consent.answer == false)
+    consent.save(true)
+    check("after a yes, automatic checks are allowed", consent.answer == true && consent.allows(byUser: false))
+    defaults.removePersistentDomain(forName: name)
 
     let quiet = UpdateMenu.items(available: nil, canCheck: true, automatic: false)
     check("the menu offers a check and the switch", quiet.map(\.title) == ["Check for Updates…", "Check for Updates Automatically"]
