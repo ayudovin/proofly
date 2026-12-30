@@ -87,6 +87,9 @@ Do them in this order:
    `Proofly.dmg` with your note once more: until it is published, any program with your GitHub login can change a draft.
    Only publishing makes the update public. Then check that <https://github.com/ayudovin/proofly/releases/latest/download/appcast.xml> has the new version.
 
+The command writes this into the release notes: "Proofly was tested only on macOS 27.3.1. It can be opened on macOS 15 or later, but may not work
+correctly there." Keep that sentence, and do not write that older versions of macOS protect users in the same way. Nobody has tested that.
+
 A published release cannot be changed, not even by you. **A mistake in it needs a new version** with a higher `VERSION` and `BUILD`.
 Delete `~/proofly-release` and `~/proofly-release-files` when you are done.
 
