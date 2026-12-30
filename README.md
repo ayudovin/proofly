@@ -172,6 +172,7 @@ swift run CoreChecks                                              # logic, clipb
 ./scripts/check-build-number-test.sh                              # version and build number rules
 ./scripts/settings-copy-test.sh                                   # a small copy of the app takes over the old settings, made-up IDs
 ./scripts/release-signing-test.sh                                 # keys, backups and releases, with throwaway keys
+./scripts/release-test.sh                                         # the release command, with throwaway keys and a stand-in for GitHub
 ./scripts/update-test.sh [model.gguf]                             # update a copy with made-up IDs from a local server; its windows take the focus
 build/Proofly.app/Contents/MacOS/Proofly --check "I has a apple"   # try the model on some text
 build/Proofly.app/Contents/MacOS/Proofly --e2e                     # type, suggest and replace in Proofly's own window
@@ -181,7 +182,7 @@ build/Proofly.app/Contents/MacOS/Proofly --paste-check             # replace in 
 
 **Version:** `version.env` holds the version and the build number, and nothing else sets them. Raise both for every release.
 
-**Releases:** `./build.sh --release` signs with the release certificate and stops without it. See [Releasing](docs/releasing.md).
+**Releases:** the owner makes them with `./scripts/release.sh`, see [Releasing](docs/releasing.md). `./scripts/release.sh --dry-run` tries it with throwaway keys.
 You do not need any certificate or key for an ordinary `./build.sh`. Only release builds look for updates.
 
 **Adding a language:** add it to `Language.enabled` in `Language.swift` and give it a few worked examples in

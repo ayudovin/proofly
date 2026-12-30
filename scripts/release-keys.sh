@@ -73,6 +73,16 @@ open_update_key() {  # sets UPDATE_KEY and PUBLIC_UPDATE_KEY
     PUBLIC_UPDATE_KEY=$(printf '%s\n' "$UPDATE_KEY" | /usr/bin/swift "$here/public-update-key.swift") || fail "The update key in the backup is damaged."
 }
 
+open_with_password() {  # prompt, open_certificate or open_update_key, backup. In a terminal, a mistyped password can be typed again.
+    [ -f "$3" ] || fail "There is no backup at $3."
+    read_password "$1" PASSWORD
+    while [ -t 0 ] && ! ("$2" "$3"); do
+        echo "Try again, or press Ctrl-C to stop." >&2
+        read_password "$1" PASSWORD
+    done
+    "$2" "$3"
+}
+
 show_certificate() {
     echo "Certificate SHA-1:  $(printf '%s\n' "$CERTIFICATE" | $OPENSSL x509 -noout -fingerprint -sha1 | sed 's/.*=//; s/://g')"
     echo "Valid until:        $(printf '%s\n' "$CERTIFICATE" | $OPENSSL x509 -noout -enddate | sed 's/.*=//')"
@@ -158,8 +168,7 @@ restore() {
     refuse_repository "$folder"
     keychain=$folder/$(basename "$keychain")
     case "$keychain" in *[!A-Za-z0-9\ /._-]*) fail "Use only letters, digits, spaces and . _ - in the path of the keychain." ;; esac
-    read_password "Password of the certificate backup" PASSWORD
-    open_certificate "$1"
+    open_with_password "Password of the certificate backup" open_certificate "$1"
 
     # macOS imports a key only from a file, and does not read AES there. So the file is encrypted with 3DES under a random
     # password of its own, and removed right after. Not a p12 file: macOS ignores -x (not extractable) for those without saying so.
@@ -197,8 +206,7 @@ case "${1-}:$#" in
     restore:3) restore "$2" "$3" ;;
     update-key:2)
         [ ! -t 1 ] || fail "This would show the private update key. Send it to another program through a pipe."
-        read_password "Password of the update key backup" PASSWORD
-        open_update_key "$2"
+        open_with_password "Password of the update key backup" open_update_key "$2"
         printf '%s\n' "$UPDATE_KEY" ;;
     *) usage ;;
 esac

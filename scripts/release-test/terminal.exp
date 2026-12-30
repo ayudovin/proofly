@@ -1,0 +1,31 @@
+#!/usr/bin/expect -f
+# Runs a program in a terminal of its own, for release-test.sh: terminal.exp <program and arguments> -- [<text to wait for> <what to type>]...
+# Instead of text to type: CTRL-C, CTRL-Z, CLOSE (the window closes), KILL (kill -9), or RUN with a command. Prints what the terminal shows.
+set timeout 240
+trap SIG_DFL {SIGINT SIGQUIT}  ;# a shell lets its background jobs ignore these, and the program would inherit that
+set split [lsearch -exact $argv --]
+set steps [lrange $argv [expr {$split + 1}] end]
+spawn -noecho {*}[lrange $argv 0 [expr {$split - 1}]]
+proc pause {milliseconds} {  # keeps reading, as a real terminal does. Otherwise the program waits until its output is read.
+    set end [expr {[clock milliseconds] + $milliseconds}]
+    while {[clock milliseconds] < $end} { expect -timeout 0 "text that never comes"; after 20 }
+}
+foreach {wanted answer} $steps {
+    if {$wanted ne ""} { expect {
+        -ex $wanted {}
+        eof { puts "\nFAIL it ended before: $wanted"; exit 98 }
+        timeout { puts "\nFAIL it never showed: $wanted"; exit 99 }
+    } }
+    switch -glob -- $answer {
+        CTRL-C { pause 1000; send "\003" }
+        CTRL-Z { pause 1000; send "\032" }
+        CLOSE { pause 1000; close; wait; exit 97 }
+        "RUN *" { pause 1000; exec sh -c [string range $answer 4 end] }
+        KILL { pause 1000; exec kill -9 [exp_pid] }
+        default { pause 300; send -- "$answer\r" }
+    }
+}
+expect eof
+set result [wait]
+if {[llength $result] > 4} { exit 96 }  ;# killed by a signal
+exit [lindex $result 3]

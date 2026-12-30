@@ -4,12 +4,18 @@ macOS ties the permission to read text in other apps to an app's signature. Ever
 self-signed certificate, so an update keeps the permission. Apple has not checked this certificate, and macOS lists it as not trusted.
 That is expected: do not add it to the trusted certificates.
 
+A release is built on the owner's Mac with one command, and published on GitHub by hand: see [Make a release](#make-a-release).
+
 ## Create the keys, once
 
+Keep both key backups off this Mac, for example on a USB drive called `Keys` that is connected only for a release:
+
 ```sh
-./scripts/release-keys.sh create-certificate ~/proofly-certificate
-./scripts/release-keys.sh create-update-key ~/proofly-update-key
+./scripts/release-keys.sh create-certificate /Volumes/Keys/proofly-certificate
+./scripts/release-keys.sh create-update-key /Volumes/Keys/proofly-update-key
 ```
+
+Before that, quit Orca and all bots, as in steps 1 and 2 of [Make a release](#make-a-release).
 
 The first makes the signing certificate, the second the key that signs updates (Sparkle). Each asks for a new password; use a
 different one for each. Each new folder gets:
@@ -20,7 +26,7 @@ different one for each. Each new folder gets:
 
 Then:
 
-1. Copy each backup to at least two other places, and keep one copy offline. Keep the passwords somewhere else, in a password
+1. Copy both backups to a second drive and keep it in another place. Keep the passwords somewhere else, in a password
    manager. **There is no other copy.**
 2. Put the fingerprint into `release-certificate.env` as `CERTIFICATE_SHA1=…` and commit it. A release is signed only with this certificate.
 3. Test both backups by restoring them, as below, and compare the output with `public.txt`.
@@ -28,10 +34,99 @@ Then:
 The certificate lasts about 20 years. Signed apps keep working after that, but new releases need a new certificate, which costs
 every user one new permission grant.
 
+## Make a release
+
+Before the day of the release, raise `VERSION` and `BUILD` in `version.env`, merge that into `main`, and wait until CI has passed there.
+In the settings of the repository on GitHub, **Immutable releases** must be on. The command does not start without it.
+
+This uses your normal macOS account. That is the weaker option: every program that ran in this account before could have changed something
+in it. A separate macOS account that is used only for releases, and in which no bot ever ran, is stronger. The steps are the same there.
+
+Do them in this order:
+
+1. **Quit Orca and all bots**, also Claude and command line agents such as `claude`, in every Terminal window.
+2. **Check that nothing of them is still running.** Open a new window of Terminal, not of Orca, and paste:
+
+   ```sh
+   ps -axwwo pid=,comm= | grep -iE 'orca|claude|codex|gemini|opencode|openclaw|aider|copilot|cursor-agent|cursor\.app|windsurf|goose' |
+       grep -vE '/Proofly\.app/Contents/(MacOS/Proofly|Helpers/llama-server)$' || echo "Nothing found"
+   ```
+
+   A clean result is only the line `Nothing found`. Anything else is a program that still runs: quit it, or stop it with `kill` and the
+   number in front of it, and check again. Proofly itself may keep running.
+3. **Only now connect the drive** with the key backups.
+4. **Download `main` into a new folder,** and do not use an existing one. Do not open the folder in Finder or an editor, which can add files to it:
+
+   ```sh
+   git clone https://github.com/ayudovin/proofly ~/proofly-release
+   cd ~/proofly-release
+   git rev-parse HEAD
+   ```
+5. **Compare the commit** from the last line with the newest one on <https://github.com/ayudovin/proofly/commits/main>, in the browser.
+   All of it must be the same. The button next to the commit copies the whole number.
+6. **Run the command:**
+
+   ```sh
+   ./scripts/release.sh /Volumes/Keys/proofly-certificate/proofly-certificate.backup /Volumes/Keys/proofly-update-key/proofly-update-key.backup
+   ```
+
+   It checks, builds for a few minutes, and asks for the password of the certificate. A little later it asks for the one of the update key.
+   You can type a mistyped password again.
+7. **Eject and remove the drive** as soon as the command says that both passwords have been used.
+8. **Note down the checksum of the disk image** from the summary, on paper or on your phone. Then type the version, for example `v0.4`, to upload
+   everything as a draft. Anything else stops here and keeps the files in `~/proofly-release-files`, so that you can try the disk image first.
+   To go on later, quit all bots again, then:
+
+   ```sh
+   cd ~/proofly-release
+   ./scripts/release.sh --continue
+   ```
+
+   This needs no password and no drive. **Compare the checksum it shows with your note** before you type the version.
+9. **Publish the draft** on <https://github.com/ayudovin/proofly/releases>. Just before that, compare the checksum that GitHub shows next to
+   `Proofly.dmg` with your note once more: until it is published, any program with your GitHub login can change a draft.
+   Only publishing makes the update public. Then check that <https://github.com/ayudovin/proofly/releases/latest/download/appcast.xml> has the new version.
+
+A published release cannot be changed, not even by you. **A mistake in it needs a new version** with a higher `VERSION` and `BUILD`.
+Delete `~/proofly-release` and `~/proofly-release-files` when you are done.
+
+### What the command does
+
+It needs the command line tool [gh](https://cli.github.com), logged in as the owner. It stops at the first failure:
+
+1. It checks that no bot runs, that every file of the folder is the same as in the commit, also hidden and ignored ones, that this commit is
+   `main` on GitHub and CI has passed for it, that the version and build number are higher than in every release, that GitHub has no tag,
+   draft or release of this version, and that immutable releases are on.
+2. It builds from a copy of the commit in a temporary folder with `./build.sh --release`. Only when the app is complete does this ask for
+   the password of the certificate. It signs, and locks and deletes the keychain with the certificate right after the last signature.
+3. It makes the disk image. Then it asks for the password of the update key and makes the signed feed. The two keys are never open at the same time.
+4. It checks the finished files against the commit: signatures, designated requirement, entitlements, version, build number and addresses.
+5. It shows the summary. After your confirmation it repeats the checks from step 1, adds the tag, uploads the files to a draft, downloads them again
+   and compares them. It never publishes.
+
+If the upload fails, nothing is public. `--continue` tries again with the same files: it accepts a tag and a draft of this version only if
+they are for the same commit and the same files, and adds what is missing. It never replaces anything else. If the draft cannot be used any more, delete it on GitHub.
+Do not change the text of the draft before the upload is complete, because the command recognizes its own draft by it.
+
+The keychain is also deleted after an error, after Ctrl-C and when the Terminal is closed. After `kill -9`, a second small program does that.
+If that was killed too, the keychain locks itself after 10 minutes without use, and the next run deletes it.
+
+**These checks find mistakes. They do not stop an attack.** A changed script can leave out its own checks, and an unknown program can go
+unnoticed or hide. That is why you quit everything first, download again, and compare the commit yourself before you run anything from it.
+For the same reason `--continue` does not rely on the checksums it saved: it checks the signatures again with the certificate and the update key
+in the commit, and you compare with your note.
+
+### Try it without the real keys
+
+`./scripts/release.sh --dry-run` makes everything with throwaway keys, in `<folder>-dry-run-files`. It never uploads, and it asks nothing. It says where a real release would
+stop and goes on, so it also works while bots run and in a folder with changes. It builds the last commit. No other copy accepts its files.
+
 ## Restore the keys
 
+The release command does this by itself. By hand, for example to test a backup:
+
 ```sh
-./scripts/release-keys.sh restore ~/proofly-certificate/proofly-certificate.backup ~/proofly-release.keychain-db
+./scripts/release-keys.sh restore /Volumes/Keys/proofly-certificate/proofly-certificate.backup ~/proofly-release.keychain-db
 ```
 
 This puts the certificate into a keychain file of its own. Compare the fingerprint it prints with `release-certificate.env`.
@@ -46,9 +141,9 @@ refuses to show it in a terminal.
 Neither needs the backup of the other key. If the script is ever lost, this opens a backup and shows the private key:
 `openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -md sha256 -in <backup>`
 
-## Build a release
+## Build without the release command
 
-Raise `VERSION` and `BUILD` in `version.env` and commit. Then, before adding the new tag:
+The parts of a release can also be run one by one, for example to rehearse an update. For the app:
 
 ```sh
 RELEASE_KEYCHAIN=~/proofly-release.keychain-db ./build.sh --release
@@ -70,7 +165,10 @@ release. `build/release` appears only when everything is done. The build stops, 
 - `release-certificate.env` names no certificate, or the keychain does not have exactly that one. It never falls back to an ad-hoc
   signature, and ignores `SIGN_IDENTITY`.
 
-The keychain is locked at the end, also if the build fails after it found the certificate. If a later step needs it too, set
+With `CERTIFICATE_BACKUP=<backup>`, `RELEASE_KEYCHAIN` must name a new file. The build then asks for the password only when the app is complete,
+checks that nothing in it changed while you typed, signs it, and deletes the keychain. The release command uses this.
+
+Otherwise the keychain is locked at the end, also if the build fails after it found the certificate. If a later step needs it too, set
 `KEEP_UNLOCKED=1`. A finished build then leaves it open, and that step must run `security lock-keychain <keychain>` at its end, also
 when it fails.
 
@@ -109,7 +207,7 @@ Proofly from the permission list and allow the new one. Macs that keep the old e
 Put only the update file, a disk image or a zip with Proofly inside, into a new folder. Then sign it and write `appcast.xml` next to it:
 
 ```sh
-./scripts/release-keys.sh update-key ~/proofly-update-key/proofly-update-key.backup |
+./scripts/release-keys.sh update-key /Volumes/Keys/proofly-update-key/proofly-update-key.backup |
     ./scripts/make-feed.sh <folder> https://github.com/ayudovin/proofly/releases/download/v<version>
 ```
 
@@ -149,4 +247,5 @@ The scripts never print the private keys or the password, pass them as arguments
 - While a script runs, they are in the memory of its shell and of `openssl`, `swift` or `security`. Programs with administrator rights could read them there.
 - While restoring, the certificate's key is for a moment in a temporary file with older encryption (3DES), because macOS does not
   import AES there. Its password is random, used once and never saved.
-- While the keychain is unlocked, programs running as you can ask `codesign` to sign with the certificate.
+- While the keychain is unlocked, programs running as you can ask `codesign` to sign with the certificate. During a release that is only while the app is signed.
+- Users have to trust the owner's Mac. There is no public record of the build.
