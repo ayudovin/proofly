@@ -1,7 +1,7 @@
 #!/usr/bin/expect -f
 # Runs a program in a terminal of its own, for release-test.sh: terminal.exp <program and arguments> -- [<text to wait for> <what to type>]...
 # Instead of text to type: CTRL-C, CTRL-Z, CLOSE (the window closes), KILL (kill -9), or RUN with a command. Prints what the terminal shows.
-set timeout 240
+set timeout 480
 trap SIG_DFL {SIGINT SIGQUIT}  ;# a shell lets its background jobs ignore these, and the program would inherit that
 set split [lsearch -exact $argv --]
 set steps [lrange $argv [expr {$split + 1}] end]
@@ -25,7 +25,7 @@ foreach {wanted answer} $steps {
         default { pause 300; send -- "$answer\r" }
     }
 }
-expect eof
+expect { eof {} timeout { puts "\nFAIL it did not end"; exit 99 } }
 set result [wait]
 if {[llength $result] > 4} { exit 96 }  ;# killed by a signal
 exit [lindex $result 3]

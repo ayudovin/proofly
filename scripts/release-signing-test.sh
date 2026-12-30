@@ -120,7 +120,7 @@ for flag in assume-unchanged skip-worktree; do
     printf 'VERSION=0.9\nBUILD=9\n' > "$repo/version.env"
     stops "told to ignore changes" "a release with a file marked $flag stops" release "$dir/one.keychain-db"
     git -C "$repo" update-index --no-$flag version.env
-    git -C "$repo" checkout -q version.env
+    printf 'VERSION=0.8\nBUILD=8\n' > "$repo/version.env"  # Git can miss a change of the same size within one second
 done
 
 stops "needs the public update key" "a release without the update key stops" release "$dir/one.keychain-db"

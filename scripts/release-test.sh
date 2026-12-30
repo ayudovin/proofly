@@ -94,6 +94,8 @@ git -C "$dir/plain" remote set-url origin https://github.com/ayudovin/proofly
 sed -i '' "s|env -i PATH=|env -i PATH=$dir/tools:|; s|GIT_CONFIG_GLOBAL=/dev/null|GIT_CONFIG_GLOBAL=$dir/gitconfig|" "$repo/scripts/release.sh"
 sed -i '' "s|env -i PATH=|env -i PATH=$dir/tools:|; s|GIT_CONFIG_GLOBAL=/dev/null|GIT_CONFIG_GLOBAL=$dir/gitconfig|" "$repo/build.sh"
 grep -q "PATH=$dir/tools:.*" "$repo/scripts/release.sh" && grep -q "GIT_CONFIG_GLOBAL=$dir/gitconfig" "$repo/scripts/release.sh" && grep -q "PATH=$dir/tools:" "$repo/build.sh" && grep -q "GIT_CONFIG_GLOBAL=$dir/gitconfig" "$repo/build.sh" || fail "could not change the copy"
+sed -i '' "s|/usr/bin/swift|$dir/tools/swift|" "$repo/scripts/release-keys.sh"
+grep -q "$dir/tools/swift" "$repo/scripts/release-keys.sh" || fail "could not change the copy"
 commit "with stand-ins"
 head=$(git -C "$repo" rev-parse HEAD)
 
