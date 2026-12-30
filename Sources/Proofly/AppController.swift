@@ -11,6 +11,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
     let hotKeys = HotKeys()
     let clipboard: ClipboardLoan
     private let permission: TextPermission
+    private let updates = Updates()
     private var statusItem: NSStatusItem?
     private var work: Task<Void, Never>?
     private var current: (field: FocusedField, target: TextTarget)?
@@ -71,7 +72,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
             guard let self, self.enabled else { return }
             self.resume()
         }
-        if !CommandLine.arguments.contains("--e2e"), !setup.isComplete { showSetup() }
+        if CommandLine.arguments.contains("--e2e") { return }
+        if !setup.isComplete { showSetup() }
+        updates?.start()
     }
 
     /// The saved clipboard is only in memory, so quitting must not drop it silently.
@@ -96,8 +99,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
     func applicationWillTerminate(_ notification: Notification) {
         let done = DispatchSemaphore(value: 0)
         let engine = engine
-        Task.detached { await engine.stop(); done.signal() }
-        _ = done.wait(timeout: .now() + 2)
+        // An update replaces the app and opens the new version as soon as this one is gone, so the server has to be gone first.
+        Task.detached { await engine.quit(); done.signal() }
+        _ = done.wait(timeout: .now() + 5)
     }
 
     // MARK: Checking
@@ -277,9 +281,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
-        func add(_ title: String, _ action: Selector?, on: Bool = false) {
+        func add(_ title: String, _ action: Selector?, on: Bool = false, target: AnyObject? = nil) {
             let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
-            item.target = self
+            item.target = target ?? self
             item.state = on ? .on : .off
             menu.addItem(item)
         }
@@ -298,6 +302,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
         add("Launch at Login", #selector(toggleLogin), on: SMAppService.mainApp.status == .enabled)
         menu.addItem(.separator())
         add("Try It Out…", #selector(showTryWindow))
+        if let updates {
+            for item in updates.menuItems { add(item.title, updates.selector(for: item), on: item.isOn, target: updates) }
+            menu.addItem(.separator())
+        }
         let quit = NSMenuItem(title: "Quit Proofly", action: #selector(NSApplication.terminate), keyEquivalent: "q")
         menu.addItem(quit)
     }

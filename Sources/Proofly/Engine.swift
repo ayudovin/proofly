@@ -34,6 +34,7 @@ actor Engine {
     static let signature = Result { try AppSignature.ofRunningApp() }
 
     private var process: Process?
+    private var quitting = false
     private var starting: Task<Void, Error>?
     private var base = URL(string: "http://127.0.0.1")!
     private let key = UUID().uuidString
@@ -53,9 +54,21 @@ actor Engine {
         try await task.value
     }
 
-    func stop() {
-        process?.terminate()
-        process = nil
+    /// Returns once the server is gone and its memory is free. The server gets three seconds to stop by itself.
+    func stop() async {
+        guard let process else { return }
+        self.process = nil
+        process.terminate()
+        for _ in 0..<60 where process.isRunning { try? await Task.sleep(for: .milliseconds(50)) }
+        guard process.isRunning else { return }
+        kill(process.processIdentifier, SIGKILL)
+        for _ in 0..<20 where process.isRunning { try? await Task.sleep(for: .milliseconds(50)) }
+    }
+
+    /// Like `stop()`, but no waiting check can start the server again.
+    func quit() async {
+        quitting = true
+        await stop()
     }
 
     func check(_ text: String, kind: CheckKind, language: Language) async throws -> String? {
@@ -97,6 +110,7 @@ actor Engine {
     }
 
     private func launch() async throws {
+        guard !quitting else { throw CancellationError() }
         let app = Bundle.main.bundleURL, helper = "Contents/Helpers/llama-server"
         var server = app.appending(path: helper), isInApp = true
         #if DEBUG
@@ -128,7 +142,7 @@ actor Engine {
         }
         try process.run()
         self.process = process
-        do { try Self.stopWithApp(process) } catch { stop(); throw error }
+        do { try Self.stopWithApp(process) } catch { await stop(); throw error }
 
         for _ in 0..<240 {
             guard process.isRunning else { break }
@@ -136,7 +150,7 @@ actor Engine {
                (response as? HTTPURLResponse)?.statusCode == 200 { return }
             try await Task.sleep(for: .milliseconds(250))
         }
-        stop()
+        await stop()
         throw EngineError.didNotStart
     }
 

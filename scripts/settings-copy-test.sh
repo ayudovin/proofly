@@ -13,13 +13,15 @@ clean() {
 trap clean EXIT
 trap 'exit 1' INT TERM
 
-mkdir -p "$dir/code" "$app/Contents/MacOS" "$app/Contents/Helpers"
+mkdir -p "$dir/code" "$app/Contents/MacOS" "$app/Contents/Helpers" "$app/Contents/Frameworks"
 cp -R Package.swift Sources "$dir/code/"
 settings=$dir/code/Sources/ProoflyCore/OldSettings.swift
 sed "s/\"local\.proofly\.app\"/\"$id-old\"/" Sources/ProoflyCore/OldSettings.swift > "$settings"
 if ! grep -q "bundleID = \"$id-old\"" "$settings"; then echo "FAIL could not replace the old ID"; exit 1; fi
 swift build --package-path "$dir/code" --product Proofly > "$dir/build.log" 2>&1 || { cat "$dir/build.log"; exit 1; }
-cp "$(swift build --package-path "$dir/code" --show-bin-path)/Proofly" "$app/Contents/MacOS/"
+bin=$(swift build --package-path "$dir/code" --show-bin-path)
+cp "$bin/Proofly" "$app/Contents/MacOS/"
+cp -R "$bin/Sparkle.framework" "$app/Contents/Frameworks/"
 plutil -create xml1 "$app/Contents/Info.plist"
 plutil -insert CFBundleIdentifier -string $id "$app/Contents/Info.plist"
 plutil -insert CFBundleExecutable -string Proofly "$app/Contents/Info.plist"

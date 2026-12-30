@@ -14,7 +14,7 @@ real_keychain_settings() {
 make_private_home() {
     REAL_KEYCHAIN_SETTINGS=$(real_keychain_settings)
     # macOS lists the real path, without links such as /tmp.
-    keychain=$(cd "$(dirname "$1")" && pwd -P)/$(basename "$1") || return 1
+    keychain=$(cd -P "$(dirname "$1")" && pwd -P)/$(basename "$1") || return 1
     PRIVATE_HOME=$(mktemp -d "${TMPDIR:-/tmp}/proofly-home.XXXXXX") || return 1  # only this user can open it
     mkdir -p "$PRIVATE_HOME/Library/Preferences" "$PRIVATE_HOME/Library/Keychains"
     # Written as a file, not with `security list-keychains -s`: if some macOS ignores HOME, that would change the real list.
