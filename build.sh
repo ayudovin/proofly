@@ -12,13 +12,15 @@ case "$RELEASE_KEYCHAIN" in ''|/*) ;; *) RELEASE_KEYCHAIN=$PWD/$RELEASE_KEYCHAIN
 case "$CERTIFICATE_BACKUP" in ''|/*) ;; *) CERTIFICATE_BACKUP=$PWD/$CERTIFICATE_BACKUP ;; esac
 cd "$(dirname "$0")"
 ROOT=$PWD
-# A release gets a small fixed environment, because variables such as SWIFT_EXEC change what is built.
+# A release gets a small fixed environment, because variables such as SWIFT_EXEC change what is built. Git gets no settings from outside
+# of this repository: its attributes, for example, can leave files out.
 # With KEEP_UNLOCKED=1, a finished release leaves the keychain open for a next step, which must then lock it.
 if [ "$1" = --release ]; then
     # Compared here, because the fixed environment drops it. Shown nowhere: it could be a private key by mistake.
     [ -z "$UPDATE_PUBLIC_KEY" ] || [ "$UPDATE_PUBLIC_KEY" = "$(sed -n 's/^UPDATE_PUBLIC_KEY=//p' update.env)" ] ||
         { rm -rf build/release; echo "UPDATE_PUBLIC_KEY is not the key in update.env. Only that one can be used." >&2; exit 1; }
     exec /usr/bin/env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin LC_ALL=C HOME="$HOME" TMPDIR="${TMPDIR:-/tmp}" SSH_AUTH_SOCK="$SSH_AUTH_SOCK" \
+        GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_ATTR_NOSYSTEM=1 XDG_CONFIG_HOME=/dev/null xcrun_nocache=1 \
         RELEASE_KEYCHAIN="$RELEASE_KEYCHAIN" KEEP_UNLOCKED="$KEEP_UNLOCKED" CERTIFICATE_BACKUP="$CERTIFICATE_BACKUP" \
         /bin/sh "$ROOT/build.sh" --fixed-environment "$@"
 fi
@@ -116,6 +118,8 @@ if [ -n "$RELEASE" ]; then
     tar -xf "$SOURCE/source.tar" -C "$SOURCE"
     cd "$SOURCE"
     rm -rf .build  # everything in it is made new
+    . ./scripts/new-caches.sh
+    use_new_caches "$SOURCE/.build/new-caches"
     # A release that cannot update itself could never be repaired. The messages do not show the values: one could be a private key by mistake.
     . ./scripts/update-settings.sh
 else
@@ -130,7 +134,7 @@ ARCHIVE=$ROOT/$CACHE.tar.gz
 if [ -n "$RELEASE" ] || [ ! -f "$CACHE/llama-server" ]; then
     mkdir -p .build "$ROOT/.build"
     if [ ! -f "$ARCHIVE" ]; then
-        curl -fL --retry 3 -o "$ARCHIVE.part" "https://github.com/ggml-org/llama.cpp/releases/download/$LLAMA/llama-$LLAMA-bin-macos-arm64.tar.gz"
+        curl -q -fL --retry 3 -o "$ARCHIVE.part" "https://github.com/ggml-org/llama.cpp/releases/download/$LLAMA/llama-$LLAMA-bin-macos-arm64.tar.gz"
         mv "$ARCHIVE.part" "$ARCHIVE"
     fi
     # Check the same copy that is unpacked.

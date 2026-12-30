@@ -4,7 +4,7 @@
 #   release-keys.sh create-certificate <new folder>        makes the signing certificate and saves an encrypted backup
 #   release-keys.sh create-update-key <new folder>         makes the Sparkle update key and saves an encrypted backup
 #   release-keys.sh restore <certificate backup> <new keychain>   makes a keychain file for build.sh --release
-#   release-keys.sh update-key <update key backup>         writes the update key to a pipe, for sign_update --ed-key-file -
+#   release-keys.sh update-key <update key backup>         writes the update key to a pipe, for make-feed.sh
 #
 # Asks for the password, or reads it from standard input if that is not a terminal.
 # Private keys and passwords are never printed or passed as arguments. They travel through pipes between the programs below.
@@ -70,7 +70,7 @@ open_update_key() {  # sets UPDATE_KEY and PUBLIC_UPDATE_KEY
     text=$(read_backup "$1") || exit 1
     UPDATE_KEY=$(printf '%s\n' "$text" | sed -n 's/^UPDATE_KEY=//p')
     [ -n "$UPDATE_KEY" ] || fail "Wrong password, or this is not a backup of the update key."
-    PUBLIC_UPDATE_KEY=$(printf '%s\n' "$UPDATE_KEY" | /usr/bin/swift "$here/public-update-key.swift") || fail "The update key in the backup is damaged."
+    PUBLIC_UPDATE_KEY=$(printf '%s\n' "$UPDATE_KEY" | CLANG_MODULE_CACHE_PATH="$temp/modules" xcrun_db="$temp/xcrun_db" /usr/bin/swift "$here/public-update-key.swift") || fail "The update key in the backup is damaged."
 }
 
 open_with_password() {  # prompt, open_certificate or open_update_key, backup. In a terminal, a mistyped password can be typed again.

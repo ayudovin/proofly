@@ -157,8 +157,18 @@ ok "a release takes nothing from earlier builds or ignored files"
 rm "$dir/one.keychain-db"
 printf '%s\n' "$password" | "$keys" restore "$backup" "$dir/two.keychain-db" > /dev/null
 version 0.9 9
-SWIFT_EXEC=/usr/bin/false release "$dir/two.keychain-db" > "$dir/log" 2>&1 || { cat "$dir/log"; fail "second release build, with a variable that must have no effect"; }
-ok "the environment does not change a release"
+# Settings of a user that would hide origin, leave a file out of the build or stop a download, and a look at the folders that swift gets
+mkdir -p "$dir/home/.config/git" "$dir/looks"
+printf '[url "%s"]\n\tinsteadOf = %s\n' "$dir/missing" "$dir/origin" > "$dir/home/.gitconfig"
+echo "assets export-ignore" > "$dir/home/.config/git/attributes"
+echo "--no-such-option" > "$dir/home/.curlrc"
+printf '#!/bin/sh\nprintf "%%s\\n" "$HOME" "$CFFIXED_USER_HOME" "$CLANG_MODULE_CACHE_PATH" "$xcrun_db" >> "%s"\nexec /usr/bin/swift "$@"\n' "$dir/swift-folders" > "$dir/looks/swift"
+chmod +x "$dir/looks/swift"
+use_path "$dir/looks:"
+HOME=$dir/home SWIFT_EXEC=/usr/bin/false release "$dir/two.keychain-db" > "$dir/log" 2>&1 || { cat "$dir/log"; fail "second release build, with settings and a variable that must have no effect"; }
+[ -s "$dir/swift-folders" ] && ! grep -qvE "^$dir/tmp/+proofly-release\." "$dir/swift-folders" || fail "a release uses other caches: $(sort -u "$dir/swift-folders")"
+use_path ""
+ok "variables, settings and caches of the user do not change a release"
 is_locked "$dir/two.keychain-db" || fail "a release leaves the keychain unlocked"
 mv "$app" "$dir/two.app"
 
@@ -200,12 +210,12 @@ libraries=$(otool -L "$dir/two.app/Contents/MacOS/Proofly" | sed -n 's/^	\(.*\) 
 ok "a release has the update key and the feed address, an ordinary build has neither, and variables change neither"
 mkdir "$dir/feed"
 ditto -ck --keepParent "$dir/two.app" "$dir/feed/two.zip"
-stops "must hold Proofly.app" "a feed for an app with another name is refused" "$repo/scripts/make-feed.sh" "$dir/feed" https://example.com < <(printf '%s\n' "$update_key")
+stops "must hold Proofly.app" "a feed for an app with another name is refused" "$repo/scripts/make-feed.sh" "$dir/feed" https://example.com "$update_backup" < <(printf '%s\n' "$update_password")
 mkdir "$dir/pack"
 cp -R "$dir/two.app" "$dir/pack/Proofly.app"
 rm "$dir/feed/two.zip"
 ditto -ck --keepParent "$dir/pack/Proofly.app" "$dir/feed/Proofly.zip"
-printf '%s\n' "$update_key" | "$repo/scripts/make-feed.sh" "$dir/feed" https://example.com > "$dir/log" 2>&1 || { cat "$dir/log"; fail "making the feed of a release"; }
+printf '%s\n' "$update_password" | "$repo/scripts/make-feed.sh" "$dir/feed" https://example.com "$update_backup" > "$dir/log" 2>&1 || { cat "$dir/log"; fail "making the feed of a release"; }
 ok "a release gets a signed feed"
 
 # The disk image

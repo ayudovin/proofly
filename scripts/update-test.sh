@@ -76,7 +76,7 @@ if [ ! -f "$work/id" ]; then
     "$work/repo/scripts/make-disk-image.sh" "$work/B/Proofly.app" "$work/www/Proofly.dmg" > "$dir/build.log" 2>&1 || { cat "$dir/build.log"; fail "making the disk image"; }
     mkdir "$work/feed"
     ln "$work/www/Proofly.dmg" "$work/feed/"
-    make_feed() { printf '%s\n' "$password" | "$keys" update-key "$work/update/proofly-update-key.backup" 2>/dev/null | "$work/repo/scripts/make-feed.sh" "$@" "http://127.0.0.1:$port" > "$dir/build.log" 2>&1; }
+    make_feed() { printf '%s\n' "$password" | "$work/repo/scripts/make-feed.sh" "$@" "http://127.0.0.1:$port" "$work/update/proofly-update-key.backup" > "$dir/build.log" 2>&1; }
     no_feed() {  # what is wrong, text of the message, arguments for make-feed.sh
         local what=$1 wanted=$2; shift 2
         if make_feed "$@"; then fail "a feed for $what"; fi

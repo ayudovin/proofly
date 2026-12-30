@@ -1,17 +1,23 @@
 #!/bin/sh
 # Makes the signed update feed for one release: writes appcast.xml next to the update file.
 #
-#   make-feed.sh [--test-feed <address>] <folder with only the update file> <address of that folder on the web> < private update key
+#   make-feed.sh [--test-feed <address>] <folder with only the update file> <address of that folder on the web> <update key backup>
 #
-# The key comes on standard input, for example from `release-keys.sh update-key <backup>`, and is never printed or saved.
+# Asks for the password of the backup, or reads it from standard input if that is not a terminal. Everything else is checked and ready by then.
+# The private key is never printed or saved.
 # The update file is a disk image or a zip with Proofly inside. Opens it first, and stops unless installed copies could use it and
 # it is signed with the certificate in release-certificate.env and looks for updates at the address in update.env. --test-feed is for test builds, and accepts only those with that address.
 set -e
+set +xva  # no tracing, which would print the key, and no automatic export to other programs
+unset key
 usage() { sed -n '4,9s/^# *//p' "$0" >&2; exit 1; }
 fail() { echo "$1" >&2; exit 1; }
 test_feed=
 if [ "$1" = --test-feed ]; then test_feed=$2; [ -n "$test_feed" ] || usage; shift 2; fi
-[ $# = 2 ] && [ -d "$1" ] && [ ! -t 0 ] || usage
+[ $# = 3 ] && [ -d "$1" ] || usage
+[ -f "$3" ] || fail "There is no backup at $3."
+backup=$(cd "$(dirname "$3")" && pwd -P)/$(basename "$3")
+exec 3<&0 < /dev/null  # the password is only for release-keys.sh
 folder=$(cd "$1" && pwd -P)
 address=${2%/}/
 cd "$(dirname "$0")/.."
@@ -50,11 +56,17 @@ version=$(setting CFBundleVersion) oldest=$(setting LSMinimumSystemVersion)
 case "$file" in *.dmg) hdiutil detach -quiet "$temp/image" || fail "The disk image cannot be closed." ;; esac
 
 # Sparkle's tools get the private key, so they come from a new folder, checked against the checksum in Package.swift.
+. ./scripts/new-caches.sh
+use_new_caches "$temp/new-caches"
 swift package --scratch-path "$temp/build" resolve || fail "Sparkle's tools are not available."
 tools=$(ls -d "$temp"/build/artifacts/*/Sparkle/bin | head -1)
+[ -x "$tools/generate_appcast" ] || fail "Sparkle's tools are not available."
+key=$(./scripts/release-keys.sh update-key "$backup" <&3 3<&-)
+exec 3<&-
 # generate_appcast compares the key with the one inside the app, and copies the app's bundle ID into the feed.
 # It keeps unpacked apps in the user's caches, so it gets a folder of its own for them.
-CFFIXED_USER_HOME=$temp "$tools/generate_appcast" --ed-key-file - --maximum-deltas 0 --download-url-prefix "$address" "$folder"
+printf '%s\n' "$key" | CFFIXED_USER_HOME=$temp "$tools/generate_appcast" --ed-key-file - --maximum-deltas 0 --download-url-prefix "$address" "$folder"
+unset key
 for wanted in "<sparkle:bundleIdentifier>io.github.ayudovin.proofly<" "<sparkle:version>$version<" "<sparkle:minimumSystemVersion>$oldest<" \
     "url=\"$address" "sparkle:edSignature=" "sparkle-signatures"; do
     grep -qF -e "$wanted" "$folder/appcast.xml" || { rm -f "$folder/appcast.xml"; fail "The feed has no $wanted, so it was removed."; }

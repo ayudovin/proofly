@@ -44,11 +44,6 @@ update_password="e $(openssl rand -hex 12)"
 
 mkdir "$repo"
 cp -R Package.swift Sources assets scripts build.sh release-certificate.env update.env .gitignore "$repo/"
-if [ ! -f scripts/make-disk-image.sh ]; then
-    echo "note a stand-in makes the disk image, because scripts/make-disk-image.sh is not here yet"
-    printf '#!/bin/sh\nset -e\nd=$(mktemp -d)\ncp -R "$1" "$d/"\nln -s /Applications "$d/Applications"\nhdiutil create -quiet -volname Proofly -srcfolder "$d" -fs APFS -format UDZO "$2"\nrm -rf "$d"\n' > "$repo/scripts/make-disk-image.sh"
-    chmod +x "$repo/scripts/make-disk-image.sh"
-fi
 "$repo/scripts/release-keys.sh" create-certificate "$dir/certificate" > /dev/null < <(printf '%s\n' "$password" "$password")
 "$repo/scripts/release-keys.sh" create-certificate "$dir/other" > /dev/null < <(printf '%s\n' "$password" "$password")
 "$repo/scripts/release-keys.sh" create-update-key "$dir/update" > /dev/null < <(printf '%s\n' "$update_password" "$update_password")
@@ -63,6 +58,7 @@ printf '#!/bin/sh\ncat "%s/folders"\n' "$dir/processes" > "$dir/tools/lsof"
 # Builds once, then gives the same files again
 cat > "$dir/tools/swift" <<S
 #!/bin/sh
+[ "\$1" != package ] || echo "Getting Sparkle's tools"
 [ "\$1" = build ] || exec /usr/bin/swift "\$@"
 until mkdir "$SHARED/lock" 2> /dev/null; do sleep 0.2; done
 trap 'rmdir "$SHARED/lock"' EXIT
@@ -91,8 +87,8 @@ commit "as it is"
 git clone -q "$repo" "$dir/plain"
 git -C "$dir/plain" remote set-url origin https://github.com/ayudovin/proofly
 sed -i '' "s|env -i PATH=|env -i PATH=$dir/tools:|; s|GIT_CONFIG_GLOBAL=/dev/null|GIT_CONFIG_GLOBAL=$dir/gitconfig|" "$repo/scripts/release.sh"
-sed -i '' "s|env -i PATH=|env -i GIT_CONFIG_GLOBAL=$dir/gitconfig PATH=$dir/tools:|" "$repo/build.sh"
-grep -q "PATH=$dir/tools:.*" "$repo/scripts/release.sh" && grep -q "GIT_CONFIG_GLOBAL=$dir/gitconfig" "$repo/scripts/release.sh" && grep -q "PATH=$dir/tools:" "$repo/build.sh" || fail "could not change the copy"
+sed -i '' "s|env -i PATH=|env -i PATH=$dir/tools:|; s|GIT_CONFIG_GLOBAL=/dev/null|GIT_CONFIG_GLOBAL=$dir/gitconfig|" "$repo/build.sh"
+grep -q "PATH=$dir/tools:.*" "$repo/scripts/release.sh" && grep -q "GIT_CONFIG_GLOBAL=$dir/gitconfig" "$repo/scripts/release.sh" && grep -q "PATH=$dir/tools:" "$repo/build.sh" && grep -q "GIT_CONFIG_GLOBAL=$dir/gitconfig" "$repo/build.sh" || fail "could not change the copy"
 commit "with stand-ins"
 head=$(git -C "$repo" rev-parse HEAD)
 
@@ -229,6 +225,7 @@ in_terminal "$repo/scripts/release.sh" "${release[@]}" -- "$ask" "wrong password
 shows "Stopped. Nothing was uploaded" "a release"
 shows "keychain with the certificate is deleted" "a release"
 if grep -qF -e "$password" -e "$update_password" -e "PRIVATE KEY" "$dir/log"; then fail "a password or key was shown"; fi
+[ "$(grep -nF "Getting Sparkle's tools" "$dir/log" | head -1 | cut -d: -f1)" -lt "$(grep -nF "$ask_update" "$dir/log" | head -1 | cut -d: -f1)" ] || fail "the update key is opened before Sparkle's tools are there"
 nothing_left "a release"
 unchanged_github "a release without the confirmation"
 [ -z "$(git -C "$repo" status --porcelain --ignored)" ] || fail "a release changed the checkout"
@@ -279,8 +276,8 @@ git -C "$dir/test/proofly" remote set-url origin "$dir/origin"
 test_feed=https://example.com/appcast.xml
 CERTIFICATE_BACKUP=$certificate RELEASE_KEYCHAIN=$dir/test/release.keychain-db "$dir/test/proofly/build.sh" --release --test-feed $test_feed > "$dir/log" 2>&1 < <(printf '%s\n' "$password") || fail "the test build"
 "$dir/test/proofly/scripts/make-disk-image.sh" "$dir/test/proofly/build/release/Proofly.app" "$dir/test-files/Proofly.dmg" > "$dir/log" 2>&1 || fail "the disk image of the test build"
-"$repo/scripts/release-keys.sh" update-key "$update" < <(printf '%s\n' "$update_password") |
-    "$dir/test/proofly/scripts/make-feed.sh" --test-feed $test_feed "$dir/test-files" https://github.com/ayudovin/proofly/releases/download/v0.4 > "$dir/log" 2>&1 || fail "the feed of the test build"
+printf '%s\n' "$update_password" |
+    "$dir/test/proofly/scripts/make-feed.sh" --test-feed $test_feed "$dir/test-files" https://github.com/ayudovin/proofly/releases/download/v0.4 "$update" > "$dir/log" 2>&1 || fail "the feed of the test build"
 continue_with "$dir/test-files"
 seal
 stops "is a test build" "a build with a test feed address cannot be uploaded" --continue --

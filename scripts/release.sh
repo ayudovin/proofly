@@ -9,7 +9,7 @@
 # real release would stop, and goes on. The checks catch mistakes, not an attack: a changed copy of this script could leave them out.
 # Passwords are read only by release-keys.sh, and the two private keys are never open at the same time.
 set -euo pipefail
-set +xva  # no tracing, which would print the update key, and no automatic export to other programs
+set +xva  # no tracing, which would print passwords, and no automatic export to other programs
 umask 077
 REPOSITORY=ayudovin/proofly
 ADDRESS=https://github.com/$REPOSITORY
@@ -26,12 +26,13 @@ if [ "${1-}" != --fixed-environment ]; then
         *) usage ;;
     esac
     exec /usr/bin/env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin LC_ALL=C HOME="$HOME" TMPDIR="${TMPDIR:-/tmp}" TERM="${TERM:-dumb}" \
-        GH="$(command -v gh || true)" GH_PROMPT_DISABLED=1 GH_NO_UPDATE_NOTIFIER=1 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
+        GH="$(command -v gh || true)" GH_PROMPT_DISABLED=1 GH_NO_UPDATE_NOTIFIER=1 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_SYSTEM=/dev/null GIT_CONFIG_GLOBAL=/dev/null \
+        GIT_ATTR_NOSYSTEM=1 XDG_CONFIG_HOME=/dev/null GH_CONFIG_DIR="${GH_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/gh}" xcrun_nocache=1 \
         GIT_NO_REPLACE_OBJECTS=1 GIT_TERMINAL_PROMPT=0 \
         /bin/bash "$(cd "$(dirname "$0")" && pwd -P)/release.sh" --fixed-environment "${files[@]}"
 fi
 shift
-unset UPDATE_KEY PASSWORD
+unset PASSWORD
 ROOT=$(cd "$(dirname "$0")/.." && pwd -P)
 cd "$ROOT"
 DRY_RUN= CONTINUE= CERTIFICATE_FILE= UPDATE_KEY_FILE=
@@ -328,11 +329,10 @@ with_password /usr/bin/env CERTIFICATE_BACKUP="$CERTIFICATE_FILE" RELEASE_KEYCHA
 echo "ok    signed, and the keychain with the certificate is deleted"
 "$source/scripts/make-disk-image.sh" "$source/build/release/Proofly.app" "$work/out/Proofly.dmg"
 
-UPDATE_KEY=$(with_password "$source/scripts/release-keys.sh" update-key "$UPDATE_KEY_FILE")
+with_password "$source/scripts/make-feed.sh" "$work/out" "$ADDRESS/releases/download/$TAG" "$UPDATE_KEY_FILE"
+unset PASSWORD
 show_typing
 [ -n "$DRY_RUN" ] || echo "Both passwords have been used. Eject and remove the drive with the backups now."
-printf '%s\n' "$UPDATE_KEY" | "$source/scripts/make-feed.sh" "$work/out" "$ADDRESS/releases/download/$TAG"
-unset UPDATE_KEY PASSWORD
 
 "$source/scripts/check-release-files.sh" "$work/out" "$ADDRESS/releases/download/$TAG"
 SUMS=$(cd "$work/out" && shasum -a 256 Proofly.dmg appcast.xml)
