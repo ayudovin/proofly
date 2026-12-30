@@ -1,29 +1,38 @@
 #!/bin/sh
 # Puts a release build of Proofly into a disk image, with a shortcut to Applications and nothing else.
 #
-#   make-disk-image.sh <Proofly.app> <new file.dmg>
+#   make-disk-image.sh [--test-feed <address>] <Proofly.app> <new file.dmg>
 #
 # Needs no key and asks nothing: `build.sh --release` has signed the app, and `make-feed.sh` signs the finished file for updates.
 # The image itself gets no certificate. Neither macOS nor Sparkle would trust a self-signed one there.
+# --test-feed is for test builds, and accepts only those with that address.
 set -e
-[ $# = 2 ] && [ -d "$1" ] || { sed -n '4p' "$0" | sed 's/^# *//' >&2; exit 1; }
-[ ! -e "$2" ] || { echo "$2 already exists." >&2; exit 1; }
-certificate=$(sed -n 's/^CERTIFICATE_SHA1=//p' "$(dirname "$0")/../release-certificate.env")
-[ ${#certificate} = 40 ] || { echo "release-certificate.env does not name the release certificate yet, see docs/releasing.md." >&2; exit 1; }
-check_app() {  # the same as in build.sh and make-feed.sh
-    codesign --verify --deep --strict -R="identifier \"io.github.ayudovin.proofly\" and certificate leaf = H\"$certificate\"" "$1" ||
-        { echo "$1 is not signed as Proofly with the release certificate. Build it with ./build.sh --release." >&2; return 1; }
-}
-check_app "$1"
+PATH=/usr/bin:/bin:/usr/sbin:/sbin LC_ALL=C
+export PATH LC_ALL
+fail() { echo "$1" >&2; exit 1; }
+usage() { sed -n '4s/^# *//p' "$0" >&2; exit 1; }
+test_feed=
+if [ "$1" = --test-feed ]; then test_feed=$2; [ -n "$test_feed" ] && [ $# = 4 ] || usage; shift 2; fi
+[ $# = 2 ] && [ -d "$1" ] || usage
+case "$2" in *.dmg) ;; *) fail "The name of the disk image must end in .dmg." ;; esac
+[ ! -e "$2" ] && [ ! -L "$2" ] || fail "$2 already exists."
+# Full paths. Without a slash at the end, a link is seen as one.
+app=$(cd "$(dirname "$1")" && pwd -P)/$(basename "$1")
+folder=$(cd "$(dirname "$2")" && pwd -P) || fail "The folder of $2 does not exist."
+finished=$folder/$(basename "$2")
+cd "$(dirname "$0")/.."
+. ./scripts/version.sh
+. ./scripts/update-settings.sh
+. ./scripts/check-app.sh
+check_app "$app" "$test_feed"
 
-dir=$(mktemp -d)
-finished=
+dir=$(mktemp -d "${TMPDIR:-/tmp}/proofly-image.XXXXXX")
+image=$dir/Proofly.dmg  # gets its final name only when everything is checked
 is_open() { [ -d "$dir/open" ] && [ "$(stat -f %d "$dir/open")" != "$(stat -f %d "$dir")" ]; }
 clean() {
     status=$?
     if is_open && ! close_image; then echo "Could not close $dir/open." >&2; exit 1; fi
     rm -rf "$dir"
-    [ -n "$finished" ] || rm -f "$2"
     exit $status
 }
 close_image() {
@@ -33,19 +42,20 @@ close_image() {
     done
     hdiutil detach -quiet -force "$dir/open"
 }
-trap 'clean "$@"' EXIT
+trap clean EXIT
 trap 'exit 1' INT TERM HUP
 
 mkdir "$dir/files" "$dir/open"
-cp -R "$1" "$dir/files/Proofly.app"
+cp -R "$app" "$dir/files/Proofly.app"
 ln -s /Applications "$dir/files/Applications"
-hdiutil create -quiet -volname Proofly -srcfolder "$dir/files" -fs APFS -format UDZO "$2"
+hdiutil create -quiet -volname Proofly -srcfolder "$dir/files" -fs APFS -format UDZO "$image"
 
 # Look at what people will get. Opening it also compares the checksums.
-hdiutil attach -quiet -readonly -nobrowse -noautoopen -mountpoint "$dir/open" "$2" < /dev/null
-[ "$(ls -A "$dir/open" | tr '\n' ' ')" = "Applications Proofly.app " ] || { echo "The disk image has other files: $(ls -A "$dir/open")" >&2; exit 1; }
-[ "$(readlink "$dir/open/Applications")" = /Applications ] || { echo "The shortcut to Applications is wrong." >&2; exit 1; }
-check_app "$dir/open/Proofly.app"
-close_image
-finished=1
-echo "Made $2, $(($(stat -f %z "$2") / 1000000)) MB"
+hdiutil attach -quiet -readonly -nobrowse -noautoopen -mountpoint "$dir/open" "$image" < /dev/null
+[ "$(ls -A "$dir/open" | tr '\n' ' ')" = "Applications Proofly.app " ] || fail "The disk image has other files: $(ls -A "$dir/open")"
+[ "$(readlink "$dir/open/Applications")" = /Applications ] || fail "The shortcut to Applications is wrong."
+check_app "$dir/open/Proofly.app" "$test_feed"
+close_image || fail "The disk image could not be closed after the check."
+mv -n "$image" "$finished"
+[ ! -e "$image" ] || fail "$finished appeared in the meantime. It was not replaced."
+echo "Made $finished with version $VERSION ($BUILD)${test_feed:+, a TEST BUILD}, $(($(stat -f %z "$finished") / 1000000)) MB"

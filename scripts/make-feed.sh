@@ -24,9 +24,7 @@ cd "$(dirname "$0")/.."
 . ./scripts/version.sh
 . ./scripts/update-settings.sh
 [ ! -e "$folder/appcast.xml" ] || fail "$folder/appcast.xml already exists."
-RELEASE_CERTIFICATE=$(value_of CERTIFICATE_SHA1 < release-certificate.env)
-case "$RELEASE_CERTIFICATE" in *[!0-9A-F]*) RELEASE_CERTIFICATE= ;; ????????????????????????????????????????) ;; *) RELEASE_CERTIFICATE= ;; esac
-[ -n "$RELEASE_CERTIFICATE" ] || fail "release-certificate.env does not name the release certificate yet, see docs/releasing.md."
+. ./scripts/check-app.sh
 
 temp=$(mktemp -d "${TMPDIR:-/tmp}/proofly-feed.XXXXXX")
 trap 'hdiutil detach -quiet "$temp/image" 2>/dev/null || true; rm -rf "$temp"' EXIT
@@ -41,18 +39,8 @@ case "$file" in
 esac
 app=$temp/image/Proofly.app
 [ -d "$app" ] && [ ! -L "$app" ] && [ "$(ls -d "$temp"/image/*.app | wc -l)" -eq 1 ] || fail "The update file must hold Proofly.app and no other app."
-# On macOS 15, plutil writes its error to standard output.
-setting() { if value=$(plutil -extract "$1" raw -o - "$app/Contents/Info.plist" 2>/dev/null); then printf '%s' "$value"; fi; }
-codesign --verify --deep --strict -R="identifier \"io.github.ayudovin.proofly\" and certificate leaf = H\"$RELEASE_CERTIFICATE\"" "$app" 2>/dev/null &&
-    [ "$(setting CFBundleIdentifier)" = io.github.ayudovin.proofly ] || fail "The app in the update file is not signed as Proofly with the release certificate."
-[ "$(setting SUPublicEDKey)" = "$UPDATE_PUBLIC_KEY" ] || fail "The app in the update file has another public update key than update.env."
-if [ -n "$test_feed" ]; then
-    [ "$(setting ProoflyTestBuild) $(setting SUFeedURL)" = "true $test_feed" ] || fail "The app in the update file is not a test build for $test_feed."
-else
-    [ -z "$(setting ProoflyTestBuild)" ] || fail "The app in the update file is a test build. It must not be published."
-    [ "$(setting SUFeedURL)" = "$UPDATE_FEED" ] || fail "The app in the update file looks for updates at another address than $UPDATE_FEED."
-fi
-version=$(setting CFBundleVersion) oldest=$(setting LSMinimumSystemVersion)
+check_app "$app" "$test_feed"
+oldest=$(setting "$app" LSMinimumSystemVersion)
 case "$file" in *.dmg) hdiutil detach -quiet "$temp/image" || fail "The disk image cannot be closed." ;; esac
 
 # Sparkle's tools get the private key, so they come from a new folder, checked against the checksum in Package.swift.
@@ -61,13 +49,14 @@ use_new_caches "$temp/new-caches"
 swift package --scratch-path "$temp/build" resolve || fail "Sparkle's tools are not available."
 tools=$(ls -d "$temp"/build/artifacts/*/Sparkle/bin | head -1)
 [ -x "$tools/generate_appcast" ] || fail "Sparkle's tools are not available."
+openssl rand -base64 32 | swift scripts/public-update-key.swift > /dev/null  # fills the caches, so that the real key is needed only for a moment
 key=$(./scripts/release-keys.sh update-key "$backup" <&3 3<&-)
 exec 3<&-
 # generate_appcast compares the key with the one inside the app, and copies the app's bundle ID into the feed.
 # It keeps unpacked apps in the user's caches, so it gets a folder of its own for them.
 printf '%s\n' "$key" | CFFIXED_USER_HOME=$temp "$tools/generate_appcast" --ed-key-file - --maximum-deltas 0 --download-url-prefix "$address" "$folder"
 unset key
-for wanted in "<sparkle:bundleIdentifier>io.github.ayudovin.proofly<" "<sparkle:version>$version<" "<sparkle:minimumSystemVersion>$oldest<" \
+for wanted in "<sparkle:bundleIdentifier>io.github.ayudovin.proofly<" "<sparkle:version>$BUILD<" "<sparkle:minimumSystemVersion>$oldest<" \
     "url=\"$address" "sparkle:edSignature=" "sparkle-signatures"; do
     grep -qF -e "$wanted" "$folder/appcast.xml" || { rm -f "$folder/appcast.xml"; fail "The feed has no $wanted, so it was removed."; }
 done

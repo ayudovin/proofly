@@ -6,9 +6,14 @@ browser downloaded, and only the user may approve the app in System Settings.
 ## Before you start
 
 - A Mac with macOS 27.3.1 and a **new user account** that never had Proofly. Write down the version and build of macOS.
-- `Proofly.dmg` made with `scripts/make-disk-image.sh`, on a web page that Safari can reach, such as a draft or test release. A file copied
-  by AirDrop, USB or Terminal does not count.
-- Do not change the security settings beforehand, and do not use Terminal. If a step only works that way, the test has failed.
+- `Proofly.dmg`, downloaded with Safari. A file copied by AirDrop, USB or Terminal does not count. Use only one of these:
+  - **The exact release candidate**, the file that `scripts/release.sh` made, in a place that only you can open, such as its draft on GitHub.
+    Never publish it for this test, not as a pre-release either, and never let it become the latest release.
+  - **A test build** with a throwaway certificate and its own bundle ID. The check in step 2 of the README then needs these two.
+
+  Never put any other build with the real certificate on the web.
+- Do not change the security settings beforehand, and use Terminal only for the check in step 2 of the README. If another step only works
+  that way, the test has failed.
 
 Take a picture of **every** dialog, also of ones that are not listed here, and write down its exact text and buttons.
 
@@ -22,8 +27,8 @@ Take a picture of **every** dialog, also of ones that are not listed here, and w
 | 4 | Click **Open Anyway** in System Settings → Privacy & Security, and confirm (B, C). | Proofly shows "Move Proofly to Applications", before any other window of its own. |
 | 5 | Click **Quit Proofly**. | It quits. No menu bar icon is left. |
 | 6 | Drag **Proofly** onto **Applications** and eject the disk image. | It ejects without an error. |
-| 7 | Open Proofly from Applications. | Write down whether macOS blocks it again or remembers step 4. |
-| 8 | If it is blocked, follow steps 2 to 4 of the README. | Proofly opens its setup window. **No** "Move Proofly to Applications". |
+| 7 | Do the check in step 2 of the README, then open Proofly from Applications. | The check gives only the line from the README. Write down whether macOS blocks Proofly again or remembers step 4. |
+| 8 | If it is blocked, follow steps 3 to 5 of the README. | Proofly opens its setup window. **No** "Move Proofly to Applications". |
 | 9 | Follow "Set up" in the README: the model, then the permission. | Both steps get a check mark. |
 | 10 | Type `I has a apple` in TextEdit, and accept the suggestion. | The text changes. |
 | 11 | Quit Proofly, open it again, then restart the Mac and open it once more. | No dialog of macOS about Proofly, and no warning. |
@@ -56,6 +61,6 @@ Take them on macOS 27.3.1 in English, without names, other apps or notifications
 | File | Place | Content |
 | --- | --- | --- |
 | `docs/install-1-drag.png` | after step 1 | The open disk image with Proofly and Applications |
-| `docs/install-2-blocked.png` | after step 2 | Dialog A |
-| `docs/install-3-open-anyway.png` | after step 3 | Privacy & Security, scrolled to Security, with the message about Proofly and **Open Anyway** |
-| `docs/install-4-confirm.png` | after step 4 | Dialog C, without the password dialog |
+| `docs/install-2-blocked.png` | after step 3 | Dialog A |
+| `docs/install-3-open-anyway.png` | after step 4 | Privacy & Security, scrolled to Security, with the message about Proofly and **Open Anyway** |
+| `docs/install-4-confirm.png` | after step 5 | Dialog C, without the password dialog |

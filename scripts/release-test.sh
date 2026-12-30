@@ -11,7 +11,7 @@ export LC_ALL=C  # the order of files depends on the language otherwise
 cd "$(dirname "$0")/.."
 if [ -z "${SHARED-}" ]; then
     SHARED=$(cd "$(mktemp -d)" && pwd -P)  # what was built once, and the output of each part
-    export SHARED
+    export SHARED NEW_CACHES="$SHARED/new-caches"
     trap 'kill $(jobs -p) 2>/dev/null || true; wait; rm -rf "$SHARED"' EXIT
     trap 'exit 1' INT TERM
     [ $# -gt 0 ] || set -- checks dry-run release interrupt key files continue upload
@@ -43,13 +43,15 @@ update_password="e $(openssl rand -hex 12)"
 # --- A repository with throwaway keys, and the stand-ins
 
 mkdir "$repo"
-cp -R Package.swift Sources assets scripts build.sh release-certificate.env update.env .gitignore "$repo/"
+cp -R Package.swift README.md Sources assets scripts build.sh release-certificate.env update.env .gitignore "$repo/"
 "$repo/scripts/release-keys.sh" create-certificate "$dir/certificate" > /dev/null < <(printf '%s\n' "$password" "$password")
 "$repo/scripts/release-keys.sh" create-certificate "$dir/other" > /dev/null < <(printf '%s\n' "$password" "$password")
 "$repo/scripts/release-keys.sh" create-update-key "$dir/update" > /dev/null < <(printf '%s\n' "$update_password" "$update_password")
 certificate=$dir/certificate/proofly-certificate.backup update=$dir/update/proofly-update-key.backup
 sed -i '' "s|^CERTIFICATE_SHA1=.*|CERTIFICATE_SHA1=$(sed -n 's/^Certificate SHA-1: *//p' "$dir/certificate/public.txt")|" "$repo/release-certificate.env"
 sed -i '' "s|^UPDATE_PUBLIC_KEY=.*|UPDATE_PUBLIC_KEY=$(sed -n 's/^Public update key: *//p' "$dir/update/public.txt")|" "$repo/update.env"
+use_fingerprint() { sed -i '' "s|certificate leaf = H\"[^\"]*\"|certificate leaf = $1|" "$repo/README.md"; }
+use_fingerprint "H\"$(sed -n 's/^Certificate SHA-1: *//p' "$dir/certificate/public.txt")\""
 printf 'VERSION=0.4\nBUILD=4\n' > "$repo/version.env"
 
 cp scripts/release-test/gh "$dir/tools/"
@@ -59,6 +61,8 @@ printf '#!/bin/sh\ncat "%s/folders"\n' "$dir/processes" > "$dir/tools/lsof"
 cat > "$dir/tools/swift" <<S
 #!/bin/sh
 [ "\$1" != package ] || echo "Getting Sparkle's tools"
+# Filling new caches takes a while, so all parts share them. The dry run and release-signing-test.sh use the real ones.
+[ "\$1" = build ] || [ -z "\$NEW_CACHES" ] || [ -L "\$NEW_CACHES/modules" ] || { rm -rf "\$NEW_CACHES/modules"; mkdir -p "$SHARED/new-caches/modules"; ln -s "$SHARED/new-caches/modules" "\$NEW_CACHES/modules"; }
 [ "\$1" = build ] || exec /usr/bin/swift "\$@"
 until mkdir "$SHARED/lock" 2> /dev/null; do sleep 0.2; done
 trap 'rmdir "$SHARED/lock"' EXIT
@@ -71,8 +75,9 @@ fi
 S
 cat > "$dir/tools/curl" <<S
 #!/bin/sh
-for file in "$PWD"/.build/llama-*.tar.gz "$SHARED"/llama; do [ ! -f "\$file" ] || { cp "\$file" "\$5"; exit; }; done
-/usr/bin/curl "\$@" && cp "\$5" "$SHARED/llama.\$\$" && mv "$SHARED/llama.\$\$" "$SHARED/llama"
+wanted=; for value; do [ "\$last" != -o ] || wanted=\$value; last=\$value; done
+for file in "$PWD"/.build/llama-*.tar.gz "$SHARED"/llama; do [ ! -f "\$file" ] || { cp "\$file" "\$wanted"; exit; }; done
+/usr/bin/curl "\$@" && cp "\$wanted" "$SHARED/llama.\$\$" && mv "$SHARED/llama.\$\$" "$SHARED/llama"
 S
 # Slow, so that there is time to interrupt it
 printf '#!/bin/sh\n[ ! -e "%s/slow" ] || case "$*" in *--sign*) sleep 1 ;; esac\nexec /usr/bin/codesign "$@"\n' "$dir" > "$dir/tools/codesign"
@@ -200,6 +205,17 @@ for ci in '[]' "[{\"head_sha\":\"$head\",\"status\":\"completed\",\"conclusion\"
     stops "CI has not" "missing, failed or unfinished CI stops it" "${release[@]}" --
 done
 reset_github
+good_head=$head
+for fingerprint in 'H"THE-FINGERPRINT-COMES-WITH-THE-FIRST-RELEASE"' "H\"$(sed -n 's/^Certificate SHA-1: *//p' "$dir/other/public.txt")\"" "missing"; do
+    use_fingerprint "$fingerprint"
+    commit "another fingerprint"
+    head=$(git -C "$repo" rev-parse HEAD)
+    reset_github
+    stops "The fingerprint in README.md is missing, or is not the one" "a README with the fingerprint $fingerprint stops it" "${release[@]}" --
+    git -C "$repo" reset -q --hard "$good_head"
+done
+head=$good_head
+reset_github
 git -C "$repo" push -q "$dir/origin" HEAD:refs/tags/v0.5
 stops "is not higher than" "a version that does not increase stops it" "${release[@]}" --
 reset_github
@@ -275,7 +291,9 @@ git clone -q "$dir/origin" -b main "$dir/test/proofly"
 git -C "$dir/test/proofly" remote set-url origin "$dir/origin"
 test_feed=https://example.com/appcast.xml
 CERTIFICATE_BACKUP=$certificate RELEASE_KEYCHAIN=$dir/test/release.keychain-db "$dir/test/proofly/build.sh" --release --test-feed $test_feed > "$dir/log" 2>&1 < <(printf '%s\n' "$password") || fail "the test build"
-"$dir/test/proofly/scripts/make-disk-image.sh" "$dir/test/proofly/build/release/Proofly.app" "$dir/test-files/Proofly.dmg" > "$dir/log" 2>&1 || fail "the disk image of the test build"
+if "$dir/test/proofly/scripts/make-disk-image.sh" "$dir/test/proofly/build/release/Proofly.app" "$dir/test-files/Proofly.dmg" > "$dir/log" 2>&1; then fail "a disk image of a test build"; fi
+shows "is a test build" "the disk image of a test build"
+"$dir/test/proofly/scripts/make-disk-image.sh" --test-feed $test_feed "$dir/test/proofly/build/release/Proofly.app" "$dir/test-files/Proofly.dmg" > "$dir/log" 2>&1 || fail "the disk image of the test build"
 printf '%s\n' "$update_password" |
     "$dir/test/proofly/scripts/make-feed.sh" --test-feed $test_feed "$dir/test-files" https://github.com/ayudovin/proofly/releases/download/v0.4 "$update" > "$dir/log" 2>&1 || fail "the feed of the test build"
 continue_with "$dir/test-files"

@@ -18,6 +18,7 @@ NAME="Proofly Release"
 OPENSSL=/usr/bin/openssl
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/private-keychain-home.sh"
+. "$here/new-caches.sh"
 
 fail() { echo "$1" >&2; exit 1; }
 usage() { sed -n '4,7s/^# *//p' "$0" >&2; exit 1; }
@@ -70,7 +71,10 @@ open_update_key() {  # sets UPDATE_KEY and PUBLIC_UPDATE_KEY
     text=$(read_backup "$1") || exit 1
     UPDATE_KEY=$(printf '%s\n' "$text" | sed -n 's/^UPDATE_KEY=//p')
     [ -n "$UPDATE_KEY" ] || fail "Wrong password, or this is not a backup of the update key."
-    PUBLIC_UPDATE_KEY=$(printf '%s\n' "$UPDATE_KEY" | CLANG_MODULE_CACHE_PATH="$temp/modules" xcrun_db="$temp/xcrun_db" /usr/bin/swift "$here/public-update-key.swift") || fail "The update key in the backup is damaged."
+    # Swift gets empty caches. Filling them takes a while, if no other script did it.
+    [ -n "${NEW_CACHES-}" ] || [ ! -t 0 ] || echo "Reading the key. This can take half a minute." >&2
+    use_new_caches "$temp/new-caches"
+    PUBLIC_UPDATE_KEY=$(printf '%s\n' "$UPDATE_KEY" | /usr/bin/swift "$here/public-update-key.swift") || fail "The update key in the backup is damaged."
 }
 
 open_with_password() {  # prompt, open_certificate or open_update_key, backup. In a terminal, a mistyped password can be typed again.

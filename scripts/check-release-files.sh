@@ -11,9 +11,7 @@ address=${2%/}
 cd "$(dirname "$0")/.."
 . ./scripts/version.sh
 . ./scripts/update-settings.sh
-certificate=$(value_of CERTIFICATE_SHA1 < release-certificate.env)
-case "$certificate" in *[!0-9A-F]*) certificate= ;; ????????????????????????????????????????) ;; *) certificate= ;; esac
-[ -n "$certificate" ] || fail "release-certificate.env does not name the release certificate yet, see docs/releasing.md."
+. ./scripts/check-app.sh
 
 temp=$(mktemp -d "${TMPDIR:-/tmp}/proofly-check.XXXXXX")
 mkdir "$temp/image"
@@ -23,18 +21,15 @@ trap 'hdiutil detach -quiet "$temp/image" 2>/dev/null || hdiutil detach -quiet -
 trap 'exit 1' INT TERM HUP
 hdiutil attach -quiet -readonly -nobrowse -noautoopen -mountpoint "$temp/image" "$folder/Proofly.dmg" < /dev/null || fail "The disk image cannot be opened."
 app=$temp/image/Proofly.app
-[ -d "$app" ] && [ ! -L "$app" ] || fail "The disk image has no Proofly.app."
-
-requirement="identifier \"io.github.ayudovin.proofly\" and certificate leaf = H\"$certificate\""
-codesign --verify --deep --strict -R="$requirement" "$app" 2>/dev/null || fail "The app in the disk image is not signed as Proofly with the release certificate, or was changed."
+check_app "$app"
 # What macOS remembers with the permission. It must stay the same in every release.
-[ "$(codesign -d -r- "$app" 2>/dev/null | sed -n 's/^.*designated => //p' | tr 'a-f' 'A-F')" = "$(printf '%s' "$requirement" | tr 'a-f' 'A-F')" ] ||
+[ "$(codesign -d -r- "$app" 2>/dev/null | sed -n 's/^.*designated => //p' | tr 'a-f' 'A-F')" = "$(printf '%s' "$RELEASE_REQUIREMENT" | tr 'a-f' 'A-F')" ] ||
     fail "The app in the disk image has another designated requirement."
 
 sparkle=$app/Contents/Frameworks/Sparkle.framework
 for program in "$app/Contents/MacOS/"* "$app/Contents/Helpers/"* "$sparkle/Versions/B/Autoupdate" "$sparkle/Versions/B/Updater.app" "$sparkle"; do
     name=$(basename "$program")
-    codesign --verify --strict -R="certificate leaf = H\"$certificate\"" "$program" 2>/dev/null || fail "$name is not signed with the release certificate."
+    codesign --verify --strict -R="certificate leaf = H\"$RELEASE_CERTIFICATE\"" "$program" 2>/dev/null || fail "$name is not signed with the release certificate."
     case "$(codesign -dv "$program" 2>&1)" in *"flags=0x10000(runtime)"*) ;; *) fail "$name does not have the hardened runtime." ;; esac
     entitlements=$(codesign -d --entitlements - --xml "$program" 2>/dev/null)
     [ -z "$entitlements" ] || entitlements=$(printf '%s' "$entitlements" | plutil -convert json -o - -)
@@ -42,12 +37,6 @@ for program in "$app/Contents/MacOS/"* "$app/Contents/Helpers/"* "$sparkle/Versi
     [ "$entitlements" = "$wanted" ] || fail "$name has other entitlements than expected."
 done
 
-# On macOS 15, plutil writes its error to standard output.
-setting() { if value=$(plutil -extract "$1" raw -o - "$app/Contents/Info.plist" 2>/dev/null); then printf '%s' "$value"; fi; }
-[ "$(setting CFBundleShortVersionString) $(setting CFBundleVersion)" = "$VERSION $BUILD" ] || fail "The app in the disk image is not version $VERSION ($BUILD)."
-[ -z "$(setting ProoflyTestBuild)" ] || fail "The app in the disk image is a test build. It must not be published."
-[ "$(setting SUFeedURL)" = "$UPDATE_FEED" ] || fail "The app in the disk image looks for updates at another address than $UPDATE_FEED."
-[ "$(setting SUPublicEDKey)" = "$UPDATE_PUBLIC_KEY" ] || fail "The app in the disk image has another public update key than update.env."
-[ "$(setting SURequireSignedFeed) $(setting SUVerifyUpdateBeforeExtraction)" = "true true" ] || fail "The app in the disk image accepts updates without a signature."
-swift scripts/check-feed.swift "$folder/appcast.xml" "$folder/Proofly.dmg" "$UPDATE_PUBLIC_KEY" "$address/Proofly.dmg" "$VERSION" "$BUILD" "$(setting LSMinimumSystemVersion)"
+[ "$(setting "$app" SURequireSignedFeed) $(setting "$app" SUVerifyUpdateBeforeExtraction)" = "true true" ] || fail "The app in the disk image accepts updates without a signature."
+swift scripts/check-feed.swift "$folder/appcast.xml" "$folder/Proofly.dmg" "$UPDATE_PUBLIC_KEY" "$address/Proofly.dmg" "$VERSION" "$BUILD" "$(setting "$app" LSMinimumSystemVersion)"
 echo "The app, the disk image and the feed are signed with the release keys, version $VERSION ($BUILD)."

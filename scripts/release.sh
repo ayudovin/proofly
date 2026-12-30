@@ -60,6 +60,8 @@ trap 'exit 1' INT TERM HUP QUIT PIPE
 trap '' TSTP  # Ctrl-Z would leave the keychain open for as long as the command sleeps
 mkdir "$work/tmp" "$work/key" "$work/out"
 echo $$ > "$work/pid"
+. ./scripts/new-caches.sh
+use_new_caches "$work/new-caches"  # also for the scripts below, except build.sh, which makes its own
 # After kill -9, no trap runs. This waits outside of the group of programs that Ctrl-C reaches, and then stops and removes what is left.
 set -m
 (
@@ -124,6 +126,14 @@ unchanged_files() {
     local different
     different=$(diff <(files_in_commit | sort) <(files_on_disk | sort) | sed -n 's/^[<>][^	]*	//p' | sort -u | head -20)
     [ -z "$different" ] || fail "These files are missing, changed or not part of the commit, so download main again into a new folder:"$'\n'"$different"
+}
+
+readme_fingerprint() {  # People check their copy with it.
+    local certificate found
+    certificate=$(sed -n 's/^CERTIFICATE_SHA1=//p' release-certificate.env)
+    [ ${#certificate} = 40 ] || fail "release-certificate.env does not name the release certificate yet, see docs/releasing.md."
+    found=$(grep -o 'certificate leaf = H"[^"]*"' README.md | sed 's/.*H"//; s/"$//' || true)
+    [ "$found" = "$certificate" ] || fail "The fingerprint in README.md is missing, or is not the one in release-certificate.env. It has: ${found:-none}"
 }
 
 ci_passed() {
@@ -192,6 +202,7 @@ same_file() {  # number of the uploaded file, name. Downloads it again, so this 
 still_right() {
     check "no bot is running, as far as this can be seen" no_bots
     check "every file here is the same as in the commit" unchanged_files
+    check "README.md has the fingerprint of the release certificate" readme_fingerprint
     check "the commit is main on GitHub" on_github
     check "CI has passed for this commit" ci_passed
     check "nothing on GitHub is in the way" draft_of_these_files
@@ -291,6 +302,7 @@ if [ -z "$DRY_RUN" ]; then
 fi
 check "no bot is running, as far as this can be seen" no_bots
 check "every file here is the same as in the commit" unchanged_files
+check "README.md has the fingerprint of the release certificate" readme_fingerprint
 check "the commit is main on GitHub" on_github
 check "CI has passed for this commit" ci_passed
 check "GitHub has no tag, draft or release $TAG" nothing_there

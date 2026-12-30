@@ -30,7 +30,8 @@ Then:
 
 1. Copy both backups to a second drive and keep it in another place. Keep the passwords somewhere else, in a password
    manager. **There is no other copy.**
-2. Put the fingerprint into `release-certificate.env` as `CERTIFICATE_SHA1=…` and commit it. A release is signed only with this certificate.
+2. Put the fingerprint into `release-certificate.env` as `CERTIFICATE_SHA1=…`, and into the check under "Download" in the README, where people
+   compare their copy with it. Commit both. A release is signed only with this certificate, and does not start if the two differ.
 3. Test both backups by restoring them, as below, and compare the output with `public.txt`.
 
 The certificate lasts about 20 years. Signed apps keep working after that, but new releases need a new certificate, which costs
@@ -104,7 +105,7 @@ It needs the command line tool [gh](https://cli.github.com), logged in as the ow
 
 1. It checks that no bot runs, that every file of the folder is the same as in the commit, also hidden and ignored ones, that this commit is
    `main` on GitHub and CI has passed for it, that the version and build number are higher than in every release, that GitHub has no tag,
-   draft or release of this version, and that immutable releases are on.
+   draft or release of this version, and that immutable releases are on. The README must have the fingerprint of the release certificate.
 2. It builds from a copy of the commit in a temporary folder with `./build.sh --release`. Only when the app is complete does this ask for
    the password of the certificate. It signs, and locks and deletes the keychain with the certificate right after the last signature.
 3. It makes the disk image and gets Sparkle's tools. Then it asks for the password of the update key and makes the signed feed. The two keys are never open at the same time.
@@ -198,7 +199,8 @@ mkdir <folder>
 ```
 
 It has only Proofly and a shortcut to Applications. People download this file, and updates use the same one. The script needs no key and
-asks nothing. It refuses an app without the certificate in `release-certificate.env`, and opens the finished file once to check it.
+asks nothing. It refuses a link, a test build, and an app that differs from `release-certificate.env`, `update.env` or `version.env`. It opens the
+new file once and checks the app inside in the same way. Only then does the file get its final name, which must end in `.dmg`.
 
 The file itself gets no certificate: macOS would not trust ours there, and Sparkle does not use it. Sparkle needs its own signature of
 the finished file, which comes with the feed. So do not change the file afterwards.
@@ -212,8 +214,7 @@ This signs the disk image and writes `appcast.xml` next to it. The folder must h
     /Volumes/Keys/proofly-update-key/proofly-update-key.backup
 ```
 
-The script first opens the disk image. It stops if the app inside has another bundle ID, another certificate than
-`release-certificate.env`, another public update key or feed address than `update.env`, or is a test build. Then it gets Sparkle's tools and compares their
+The script first opens the disk image and checks the app inside as above, also its bundle ID. Then it gets Sparkle's tools and compares their
 checksum. Only when all of that is ready does it ask for the password of the update key.
 
 Installed copies refuse an update file that was changed after this, and a feed with any change before its signature block at the end.
@@ -232,8 +233,8 @@ a server on this Mac. It checks the warning on the disk image, consent, focus, c
 and `PARTS="refuse paused"` then runs only some of the parts again.
 
 To rehearse with the real keys, build versions A and B with `./build.sh --release --test-feed <address>`, so that A looks there for B, and make the
-feed with `make-feed.sh --test-feed <address>`. Do not publish these builds: they never look at the public feed. They are marked as test
-builds, and `make-feed.sh` refuses them without `--test-feed`.
+disk image and the feed with `make-disk-image.sh` and `make-feed.sh`, both with `--test-feed <address>`. Do not publish these builds: they never look at the public feed. They are marked as test
+builds, and both scripts refuse them without `--test-feed`.
 
 ## If a key is stolen or lost
 
