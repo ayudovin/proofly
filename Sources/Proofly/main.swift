@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import ProoflyCore
 
+_ = Engine.signature  // now, while the app on disk is still the one that runs
 let arguments = Array(CommandLine.arguments.dropFirst())
 // Before anything reads the settings. There is no bundle ID in `swift run`.
 if let id = Bundle.main.bundleIdentifier { OldSettings.copyOnce(to: .standard, domain: id) }

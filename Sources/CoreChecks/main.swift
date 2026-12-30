@@ -3,6 +3,8 @@ import CryptoKit
 import Foundation
 import ProoflyCore
 
+if CommandLine.arguments.dropFirst().first == "--own-signature" { readOwnSignature(replacedBy: CommandLine.arguments.dropFirst(2).first) }
+
 var failures = 0
 func check(_ name: String, _ ok: Bool) {
     print(ok ? "ok   \(name)" : "FAIL \(name)")
@@ -204,6 +206,7 @@ problem = await attemptHalf("f") { $0.cancel() }
 check("can be cancelled and keeps its progress", problem is CancellationError && saved("f", "m.gguf.part") == model.prefix(model.count / 2))
 try? FileManager.default.removeItem(at: scratch)
 
+checkSignature()
 checkOldSettings()
 checkPermission()
 checkUpdates()

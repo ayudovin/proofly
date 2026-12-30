@@ -111,8 +111,9 @@ oldest=$(defaults read "$work/B/Proofly.app/Contents/Info" LSMinimumSystemVersio
 # --- Running a copy
 
 app=$dir/Applications/Proofly.app
-mine() { pgrep -f "^$dir/Applications/Proofly.app/$1" || true; }
-others() { ps -axo pid=,comm= | grep '/Contents/MacOS/Proofly$' | grep -vF "$dir" || true; }
+# macOS shows the same folder as /var/... or /private/var/..., depending on who started the program.
+mine() { pgrep -f "^(/private)?${dir#/private}/Applications/Proofly.app/$1" || true; }
+others() { ps -axo pid=,comm= | grep '/Contents/MacOS/Proofly$' | grep -vF "${dir#/private}" || true; }
 idle() { echo $(($(ioreg -c IOHIDSystem -d 4 -r | sed -n 's/.*"HIDIdleTime" = \([0-9]*\)$/\1/p' | head -1) / 1000000000)); }
 forget() {  # settings and caches of the test ID only
     defaults delete "$1" > /dev/null 2>&1 || true
@@ -431,8 +432,10 @@ elif part model; then
     tell "correct I has a apple." 90; echo "     version B: $answer"
     case "$answer" in "answer: I have an apple."*) ;; *) fail "version B does not correct a sentence" ;; esac
     [ "$(mine Contents/Helpers/llama-server | wc -l)" -eq 1 ] || fail "not exactly one model server after the update"
+    # A stopped program does not react to the signal that asks it to end.
+    kill -STOP $(mine Contents/Helpers/llama-server)
     quit
-    ok "version B loads the model, and no model server is left after quitting"
+    ok "version B loads the model, and no model server is left after quitting, even if it does not react"
 fi
 
 [ "$others_before" = "$(others)" ] || fail "another copy of Proofly was stopped or started: before: $others_before, now: $(others)"

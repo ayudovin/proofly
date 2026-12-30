@@ -143,6 +143,10 @@ the menu bar and uncheck **Check in *app name***. The same item turns it back on
 even though the old switch still looks on. Remove Proofly from the permission list with "−", open it again and allow it.
 To avoid this, build with your own certificate: `SIGN_IDENTITY="Apple Development: …" ./build.sh`
 
+**The menu says "Proofly was changed or is damaged".** Proofly checks its own files and signature each time it starts the model. If you built
+it again while it was running, quit it and open the new build. Otherwise install or build it again. To see which file is meant:
+`codesign --verify --deep --strict --verbose=2 build/Proofly.app`
+
 **Use another model.** Any GGUF chat model that llama.cpp supports can be tried:
 `defaults write io.github.ayudovin.proofly modelPath /path/to/model.gguf`
 
@@ -152,12 +156,16 @@ To avoid this, build with your own certificate: `SIGN_IDENTITY="Apple Developmen
 | --- | --- |
 | `Sources/ProoflyCore` | Paragraph selection, language detection, prompts, diff, popup size and position. No UI. |
 | `Sources/Proofly/Engine.swift` | Starts the bundled llama-server and sends requests |
+| `Sources/ProoflyCore/AppSignature.swift` | Checks the app's signature before the engine starts |
 | `Sources/Proofly/Setup.swift`, `Sources/ProoflyCore/ModelDownload.swift` | First-launch window and model download |
 | `Sources/ProoflyCore/Replacement.swift`, `ClipboardLoan.swift` | Replace directly or by pasting, and keep the clipboard safe |
 | `Sources/ProoflyCore/Permission.swift`, `Sources/Proofly/Permission.swift` | Setting names and steps for each macOS version, and which apps the user allowed |
 | `Sources/Proofly/FocusedField.swift`, `FieldMonitor.swift` | Read and replace text through the Accessibility API |
 | `Sources/ProoflyCore/UpdateRules.swift`, `Sources/Proofly/Updates.swift` | When this copy may look for updates, and the menu items for them |
 | `Sources/Proofly/Popup.swift`, `AppController.swift` | Popup, menu and app state |
+
+Without the app around it, a debug build started with `swift run Proofly` uses llama-server from Homebrew. The app uses only its own copy.
+If you change something inside `build/Proofly.app`, sign the app again, or it will not start the model.
 
 ```sh
 swift run CoreChecks                                              # logic, clipboard and download checks, no model needed

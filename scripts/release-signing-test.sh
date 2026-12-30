@@ -194,6 +194,8 @@ if grep -q "<key>SU" "$dir/adhoc.app/Contents/Info.plist"; then fail "a build wi
 paths=$(otool -l "$dir/two.app/Contents/MacOS/Proofly" | sed -n 's/^ *path \(.*\) (offset.*/\1/p' | LC_ALL=C sort | tr '\n' ' ')
 # The folder of macOS is there only with some versions of Swift.
 case "$paths" in "@executable_path/../Frameworks "|"/usr/lib/swift @executable_path/../Frameworks ") ;; *) fail "Proofly looks for libraries outside of the app: $paths" ;; esac
+libraries=$(otool -L "$dir/two.app/Contents/MacOS/Proofly" | sed -n 's/^	\(.*\) (compat.*/\1/p' | grep -v '^/usr/lib/' | grep -v '^/System/Library/' || true)
+[ "$libraries" = "@rpath/Sparkle.framework/Versions/B/Sparkle" ] || fail "Proofly loads other libraries than those of macOS and Sparkle: $libraries"
 [ -s "$dir/two.app/Contents/Resources/Sparkle-LICENSE.txt" ] || fail "Sparkle's licence is missing"
 ok "a release has the update key and the feed address, an ordinary build has neither, and variables change neither"
 mkdir "$dir/feed"
