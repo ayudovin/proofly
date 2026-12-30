@@ -210,6 +210,7 @@ checkSignature()
 checkOldSettings()
 checkPermission()
 checkUpdates()
+checkPlace()
 
 print(failures == 0 ? "All checks passed" : "\(failures) failed")
 exit(failures == 0 ? 0 : 1)

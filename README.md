@@ -9,11 +9,34 @@ This is an early version. It checks **English** only.
 
 ## Install
 
-You need a Mac with Apple silicon, macOS 15 or later, and the Xcode Command Line Tools (`xcode-select --install`).
-Proofly has been tried only on macOS 27 with an M3 Pro.
+You need a Mac with Apple silicon. Proofly was tested only on macOS 27.3.1. It can be opened on macOS 15 or later, but may not work
+correctly there.
 
 While you write, the model needs about 3.6 GB of memory: the 2.7 GB model file and up to 0.9 GB of working memory.
 After 5 minutes without a check it goes to sleep and keeps about 0.4 GB. The first suggestion after that takes two to three seconds.
+
+### Download
+
+**There is no ready-made download yet.** It comes with the first release. Until then, [build Proofly yourself](#build-it-yourself).
+
+**Apple has not checked this app.** Proofly is not signed with an Apple developer account, so macOS blocks it the first time you open it.
+Continue only if you trust this project. You can also read the code and build it yourself.
+
+1. Open `Proofly.dmg` and drag **Proofly** onto **Applications**. Then eject the disk image.
+2. Open Proofly from Applications. macOS says that Proofly was not opened, because Apple could not verify that it is free of malware.
+   Click **Done**, not **Move to Trash**.
+3. Open **System Settings → Privacy & Security** and scroll down to **Security**. Next to the message that Proofly was blocked, click **Open Anyway**.
+   The button is there for about an hour after step 2. If it is gone, open Proofly again.
+4. macOS asks once more. Click **Open** or **Open Anyway**, and enter your login password if macOS asks for it.
+
+You do this only once. These are [Apple's own steps](https://support.apple.com/en-us/102445) for such apps. Then [set up Proofly](#set-up).
+
+If Proofly says "Move Proofly to Applications", you opened it from the disk image or another temporary place. Click **Quit Proofly** and
+start again with step 1.
+
+### Build it yourself
+
+This needs the Xcode Command Line Tools (`xcode-select --install`).
 
 ```sh
 git clone https://github.com/ayudovin/Proofly.git
@@ -21,6 +44,8 @@ cd Proofly
 ./build.sh
 open build/Proofly.app
 ```
+
+### Set up
 
 On first launch, Proofly helps you with the two remaining steps:
 
@@ -50,8 +75,6 @@ macOS 27.3 and later then ask how much Proofly may do:
 macOS does not tell Proofly which apps you chose. If the setup window says "Check the apps you chose", open one of them.
 The separate **Accessibility** list in 27.3 is only for apps such as screen readers.
 If you allowed Proofly before updating to 27.3, you should not need to do anything: Proofly 0.3 kept its access in an update from 27.0.1 to 27.3.1.
-
-There is no ready-made download yet.
 
 ### Updating from 0.2 or earlier
 
@@ -101,6 +124,9 @@ A [known list](Sources/ProoflyCore/AppChoices.swift) of terminals, code editors,
 Other apps are on, including any that the list misses. To turn Proofly off for an app, switch to that app, click the Proofly icon in
 the menu bar and uncheck **Check in *app name***. The same item turns it back on. Proofly remembers your choice for each app.
 
+If you picked **Choose Apps** on macOS 27.3 or later, Proofly also stays quiet in every app that you did not add there. In such an app,
+the menu shows **Allow in *app name*…**, which opens the steps to add it.
+
 ## Privacy
 
 - The model server listens on `127.0.0.1` only and requires a random key generated at each launch.
@@ -146,6 +172,8 @@ To avoid this, build with your own certificate: `SIGN_IDENTITY="Apple Developmen
 **The menu says "Proofly was changed or is damaged".** Proofly checks its own files and signature each time it starts the model. If you built
 it again while it was running, quit it and open the new build. Otherwise install or build it again. To see which file is meant:
 `codesign --verify --deep --strict --verbose=2 build/Proofly.app`
+If it only mentions Finder information or a resource fork, for example after you gave Proofly its own icon, that is not the reason: Proofly
+ignores both. This check was tested only on macOS 27.3.1.
 
 **Use another model.** Any GGUF chat model that llama.cpp supports can be tried:
 `defaults write io.github.ayudovin.proofly modelPath /path/to/model.gguf`
@@ -161,6 +189,7 @@ it again while it was running, quit it and open the new build. Otherwise install
 | `Sources/ProoflyCore/Replacement.swift`, `ClipboardLoan.swift` | Replace directly or by pasting, and keep the clipboard safe |
 | `Sources/ProoflyCore/Permission.swift`, `Sources/Proofly/Permission.swift` | Setting names and steps for each macOS version, and which apps the user allowed |
 | `Sources/Proofly/FocusedField.swift`, `FieldMonitor.swift` | Read and replace text through the Accessibility API |
+| `Sources/ProoflyCore/AppPlace.swift` | Whether Proofly runs from the disk image or another temporary place |
 | `Sources/ProoflyCore/UpdateRules.swift`, `Sources/Proofly/Updates.swift` | When this copy may look for updates, and the menu items for them |
 | `Sources/Proofly/Popup.swift`, `AppController.swift` | Popup, menu and app state |
 
@@ -172,7 +201,7 @@ swift run CoreChecks                                              # logic, clipb
 ./scripts/check-build-number-test.sh                              # version and build number rules
 ./scripts/settings-copy-test.sh                                   # a small copy of the app takes over the old settings, made-up IDs
 ./scripts/release-signing-test.sh                                 # keys, backups and releases, with throwaway keys
-./scripts/update-test.sh [model.gguf]                             # update a copy with made-up IDs from a local server; its windows take the focus
+./scripts/update-test.sh [model.gguf]                             # warn on the disk image, and update a copy with made-up IDs from a local server; its windows take the focus
 build/Proofly.app/Contents/MacOS/Proofly --check "I has a apple"   # try the model on some text
 build/Proofly.app/Contents/MacOS/Proofly --e2e                     # type, suggest and replace in Proofly's own window
 swift run Proofly --permission-check                              # where Proofly reads text and what setup says, with made-up answers from macOS

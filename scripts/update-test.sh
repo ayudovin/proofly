@@ -6,13 +6,17 @@
 # Makes its own keys, server, settings and bundle ID, and installs only in its own temporary folder. No key is left behind.
 # It cannot find, quit or replace another copy of Proofly, because Sparkle looks for the bundle ID and the path of the copy it runs in.
 # Its windows take the focus. Set IDLE_SECONDS=120 to wait until nobody has used the Mac for that long, and to stop when someone does.
-# Set WORK to a new folder to keep the two versions there, and PARTS to run only some of: libraries consent focus refuse paused model.
+# Set WORK to a new folder to keep the two versions there, and PARTS to run only some of: place libraries consent focus refuse paused model.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 model=${1-}
 [ -z "$model" ] || [ -f "$model" ] || { echo "There is no model at $model." >&2; exit 1; }
-PARTS=${PARTS:-libraries consent focus refuse paused model}
-dir=$(mktemp -d)
+PARTS=${PARTS:-place libraries consent focus refuse paused model}
+# Not in a folder for temporary files, where Proofly warns at each launch.
+dir=$(mktemp -d ~/Library/Caches/proofly-update-test.XXXXXX)
+temporary=$(mktemp -d)
+trap 'rm -rf "$dir" "$temporary"' EXIT  # until there is more to clean up
+trap 'exit 1' INT TERM HUP
 dir=$(cd "$dir" && pwd -P)
 work=${WORK:-$dir/work}
 fail() { echo "FAIL $1"; [ ! -f "$dir/app.log" ] || tail -15 "$dir/app.log"; exit 1; }
@@ -39,7 +43,8 @@ if [ ! -f "$work/id" ]; then
     }
     change "$work/repo/build.sh" "s/io\.github\.ayudovin\.proofly/$id/" "<string>$id</string>"
     change "$work/repo/scripts/make-feed.sh" "s/io\.github\.ayudovin\.proofly/$id/g" "= $id ]"
-    if grep -q 'io\.github\.ayudovin\.proofly' "$work/repo/build.sh" "$work/repo/scripts/make-feed.sh"; then fail "the real bundle ID is still there"; fi
+    change "$work/repo/scripts/make-disk-image.sh" "s/io\.github\.ayudovin\.proofly/$id/" "identifier \\\"$id"
+    if grep -q 'io\.github\.ayudovin\.proofly' "$work/repo/build.sh" "$work/repo/scripts/make-feed.sh" "$work/repo/scripts/make-disk-image.sh"; then fail "the real bundle ID is still there"; fi
     change "$code/ProoflyCore/OldSettings.swift" "s/\"local\.proofly\.app\"/\"$id-old\"/" "bundleID = \"$id-old\""
     change "$code/ProoflyCore/ModelDownload.swift" "s|https://huggingface[^\"]*|http://127.0.0.1:$port/model.bin|" "$port/model.bin"
     change "$code/ProoflyCore/ModelDownload.swift" "s/size: 2_740_937_888/size: 40_000_000/" "40_000_000"
@@ -68,7 +73,7 @@ if [ ! -f "$work/id" ]; then
         mkdir "$work/$name"
         mv "$work/repo/build/release/Proofly.app" "$work/$name/"
     done
-    hdiutil create -quiet -volname "$id" -srcfolder "$work/B" -format UDZO "$work/www/Proofly.dmg"
+    "$work/repo/scripts/make-disk-image.sh" "$work/B/Proofly.app" "$work/www/Proofly.dmg" > "$dir/build.log" 2>&1 || { cat "$dir/build.log"; fail "making the disk image"; }
     mkdir "$work/feed"
     ln "$work/www/Proofly.dmg" "$work/feed/"
     make_feed() { printf '%s\n' "$password" | "$keys" update-key "$work/update/proofly-update-key.backup" 2>/dev/null | "$work/repo/scripts/make-feed.sh" "$@" "http://127.0.0.1:$port" > "$dir/build.log" 2>&1; }
@@ -111,9 +116,16 @@ oldest=$(defaults read "$work/B/Proofly.app/Contents/Info" LSMinimumSystemVersio
 # --- Running a copy
 
 app=$dir/Applications/Proofly.app
+temporary=$(cd "$temporary" && pwd -P)
 # macOS shows the same folder as /var/... or /private/var/..., depending on who started the program.
-mine() { pgrep -f "^(/private)?${dir#/private}/Applications/Proofly.app/$1" || true; }
-others() { ps -axo pid=,comm= | grep '/Contents/MacOS/Proofly$' | grep -vF "${dir#/private}" || true; }
+mine() { pgrep -f "^(/private)?(${dir#/private}|${temporary#/private})/.*Proofly.app/$1" || true; }
+others() { ps -axo pid=,comm= | grep '/Contents/MacOS/Proofly$' | grep -vF -e "${dir#/private}" -e "${temporary#/private}" || true; }
+disks=()
+close_disks() {
+    local disk
+    for disk in ${disks[@]+"${disks[@]}"}; do hdiutil detach -quiet "$disk" || hdiutil detach -quiet -force "$disk" || return 1; done
+    disks=()
+}
 idle() { echo $(($(ioreg -c IOHIDSystem -d 4 -r | sed -n 's/.*"HIDIdleTime" = \([0-9]*\)$/\1/p' | head -1) / 1000000000)); }
 forget() {  # settings and caches of the test ID only
     defaults delete "$1" > /dev/null 2>&1 || true
@@ -126,7 +138,8 @@ clean() {
     stop_app
     /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -u "$app" > /dev/null 2>&1 || true
     forget "$id"; forget "$id-old"
-    rm -rf "$dir"
+    close_disks || { echo "FAIL a disk image is still open: ${disks[*]}"; exit 1; }
+    rm -rf "$dir" "$temporary"
 }
 stop_app() {
     local pids; pids="$(mine '') $(pgrep -f "Caches/$id/" || true)"
@@ -222,6 +235,41 @@ print("     headers in all requests:", ", ".join(sorted(names)))
 P
 }
 part() { case " $PARTS " in *" $1 "*) ;; *) return 1 ;; esac; }
+
+# --- The place it runs in
+
+if part place; then
+    fresh
+    defaults write "$id" checkForUpdates -bool false  # or Sparkle asks at the second launch
+    launch; sleep 1; tell windows
+    [ "$answer" = "" ] || fail "a window at launch in a normal folder: $answer"
+    quit
+    ok "no warning in a normal folder"
+    installed_app=$app
+    [ -z "$model" ] || defaults write "$id" modelPath "$model"
+    # macOS makes the third place only for a downloaded app that Apple checked or the user approved, so this one only has the same kind of path.
+    mkdir -p "$dir/Disk" "$temporary/AppTranslocation/0/d"
+    for place in "$dir/Disk" "$temporary/AppTranslocation/0/d" "$temporary"; do
+        if [ "$place" = "$temporary" ]; then cp -R "$work/B/Proofly.app" "$place/"
+        else hdiutil attach -quiet -readonly -nobrowse -noautoopen -mountpoint "$place" "$work/www/Proofly.dmg"; disks+=("$place"); fi
+        app=$place/Proofly.app
+        launch 0.92
+        until_true 10 shows "Move Proofly to Applications" || fail "no warning in $place: $answer"
+        press "Quit Proofly"; until_true 10 gone || fail "Quit Proofly does not quit"
+        launch 0.92
+        press "Continue Anyway"; sleep 1; tell windows
+        [ "$answer" = "" ] || fail "the warning stays open: $answer"
+        offers "Check Text" || fail "Proofly does not go on after the warning: $answer"
+        if [ -n "$model" ]; then  # the check of the app's signature must pass here too
+            tell "correct I has a apple." 90
+            case "$answer" in "answer: I have an apple."*) ;; *) fail "Proofly does not correct a sentence in $place: $answer" ;; esac
+        fi
+        quit
+        close_disks || fail "the disk image cannot be closed"
+        ok "warns in $place, and goes on if the user wants"
+    done
+    app=$installed_app
+fi
 
 # --- Libraries
 

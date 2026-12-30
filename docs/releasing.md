@@ -4,6 +4,8 @@ macOS ties the permission to read text in other apps to an app's signature. Ever
 self-signed certificate, so an update keeps the permission. Apple has not checked this certificate, and macOS lists it as not trusted.
 That is expected: do not add it to the trusted certificates.
 
+What this page says about how installed copies protect themselves was tested on a real Mac only with macOS 27.3.1.
+
 ## Create the keys, once
 
 ```sh
@@ -104,9 +106,25 @@ Proofly from the permission list and allow the new one. Macs that keep the old e
 
 **Certificate lost.** An update with a new certificate works, but users must allow Proofly again.
 
+## Make the disk image
+
+```sh
+mkdir <folder>
+./scripts/make-disk-image.sh build/release/Proofly.app <folder>/Proofly.dmg
+```
+
+It has only Proofly and a shortcut to Applications. People download this file, and updates use the same one. The script needs no key and
+asks nothing. It refuses an app without the certificate in `release-certificate.env`, and opens the finished file once to check it.
+
+The file itself gets no certificate: macOS would not trust ours there, and Sparkle does not use it. Sparkle needs its own signature of
+the finished file, which the next step makes. So do not change the file afterwards.
+
+The first release also needs the install steps in the README to go live: replace "There is no ready-made download yet" with the link, and
+add the screenshots. Go through [First launch test](first-launch-test.md) before that.
+
 ## Make the update feed
 
-Put only the update file, a disk image or a zip with Proofly inside, into a new folder. Then sign it and write `appcast.xml` next to it:
+Put only the update file, the disk image from the step before, into a new folder. Then sign it and write `appcast.xml` next to it:
 
 ```sh
 ./scripts/release-keys.sh update-key ~/proofly-update-key/proofly-update-key.backup |
@@ -128,7 +146,7 @@ serves the new feed.
 ## Try an update
 
 `./scripts/update-test.sh <model.gguf>` builds two versions with throwaway keys and a made-up bundle ID, and updates one to the other from
-a server on this Mac. It checks consent, focus, changed files, a paused download and an update while the model is loaded.
+a server on this Mac. It checks the warning on the disk image, consent, focus, changed files, a paused download and an update while the model is loaded.
 `IDLE_SECONDS=120` makes it wait until nobody uses the Mac, because its windows take the focus. `WORK=<new folder>` keeps the two versions,
 and `PARTS="refuse paused"` then runs only some of the parts again.
 
