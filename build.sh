@@ -202,8 +202,9 @@ if [ -n "$CERTIFICATE_BACKUP" ]; then
         find "$APP" scripts/release.entitlements -exec stat -f '%Sp %N %Y' {} +
     }
     unsigned=$(unsigned_files)
-    ./scripts/release-keys.sh restore "$CERTIFICATE_BACKUP" "$RELEASE_KEYCHAIN" <&4 4<&-
+    ./scripts/release-keys.sh restore "$CERTIFICATE_BACKUP" "$RELEASE_KEYCHAIN" <&4 4<&- > /dev/null  # it tells how to delete the keychain, which happens here
     exec 4<&-
+    echo "Opened the certificate. Signing."
     [ "$unsigned" = "$(unsigned_files)" ] || { echo "The built app changed before it was signed." >&2; exit 1; }
     has_certificate
     list_keychain

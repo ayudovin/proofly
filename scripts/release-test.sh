@@ -241,7 +241,7 @@ if [ "$part" = interrupt ] || [ "$part" = key ]; then
 # --- Interrupted, or stopped by a wrong key
 
 touch "$dir/slow"
-signing="Restored the certificate to"
+signing="Opened the certificate. Signing."
 if [ "$part" = interrupt ]; then
 stops "" "Ctrl-C while the keychain is open leaves no keychain" "${release[@]}" -- "$ask" "$password" "$signing" CTRL-C
 patience=15 stops "" "closing the Terminal leaves none" "${release[@]}" -- "$ask" "$password" "$signing" CLOSE
