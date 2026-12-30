@@ -7,6 +7,7 @@
 #
 #   release-test.sh [part]...    checks dry-run release interrupt key files continue upload. All of them without arguments. They run at the same time.
 set -euo pipefail
+export LC_ALL=C  # the order of files depends on the language otherwise
 cd "$(dirname "$0")/.."
 if [ -z "${SHARED-}" ]; then
     SHARED=$(cd "$(mktemp -d)" && pwd -P)  # what was built once, and the output of each part
