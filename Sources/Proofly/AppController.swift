@@ -67,6 +67,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(appActivated), name: NSWorkspace.didActivateApplicationNotification, object: nil)
         lastApp = NSWorkspace.shared.frontmostApplication
         if CommandLine.arguments.contains("--paste-check") { return }  // starts only what it needs
+        if !CommandLine.arguments.contains("--e2e"), AppPlace.isTemporary(Bundle.main.bundleURL), !continuesInTemporaryPlace() { return NSApp.terminate(nil) }
         if enabled { resume() }
         setup.modelReady = { [weak self] in
             guard let self, self.enabled else { return }
@@ -75,6 +76,17 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
         if CommandLine.arguments.contains("--e2e") { return }
         if !setup.isComplete { showSetup() }
         updates?.start()
+    }
+
+    /// Before anything else starts, so that nobody sets up a copy that is about to go away.
+    private func continuesInTemporaryPlace() -> Bool {
+        let alert = NSAlert()
+        alert.messageText = AppPlace.warningTitle
+        alert.informativeText = AppPlace.warning
+        alert.addButton(withTitle: "Quit Proofly")
+        alert.addButton(withTitle: "Continue Anyway")
+        NSApp.activate(ignoringOtherApps: true)
+        return alert.runModal() == .alertSecondButtonReturn
     }
 
     /// The saved clipboard is only in memory, so quitting must not drop it silently.
