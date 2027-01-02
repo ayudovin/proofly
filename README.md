@@ -41,7 +41,8 @@ Download `Proofly.dmg` only from <https://github.com/ayudovin/proofly/releases>.
    The button is there for about an hour after step 3. If it is gone, open Proofly again.
 5. macOS asks once more. Click **Open** or **Open Anyway**, and enter your login password if macOS asks for it.
 
-You do this only once. These are [Apple's own steps](https://support.apple.com/en-us/102445) for such apps. Then [set up Proofly](#set-up).
+You do this only once for each copy of Proofly. If you first opened it inside the disk image, macOS asks again for the copy in Applications:
+repeat steps 3 to 5. These are [Apple's own steps](https://support.apple.com/en-us/102445) for such apps. Then [set up Proofly](#set-up).
 
 If Proofly says "Move Proofly to Applications", you opened it from the disk image or another temporary place. Click **Quit Proofly** and
 start again with step 1.
@@ -78,8 +79,8 @@ macOS 27.3 and later then ask how much Proofly may do:
 
 <img src="docs/setup-27.3.png" width="480" alt="Proofly setup window on macOS 27.3: add Proofly to System &amp; App Protection Override, then choose apps">
 
-- **Choose Apps** is the normal way. Proofly works only in the apps you add, and stays quiet in all others. Leave each app on **Always**:
-  with **Ask First**, Proofly stays quiet there too. To add apps later, click ⓘ next to Proofly.
+- **Choose Apps** is the normal way. Proofly works only in the apps you add, and stays quiet in all others. Set each app to **Always**;
+  macOS adds it as **Ask First**, and Proofly then stays quiet there too. To add apps later, click ⓘ next to Proofly, and set them to **Always** as well.
 - **Override System Protections** makes Proofly work in every app. macOS first warns that it "will not be able to protect your data" from Proofly.
   You have to confirm five points, from reading all your data to monitoring everything you type.
   Proofly uses this only to read and replace the text you are typing.

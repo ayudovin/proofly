@@ -36,7 +36,7 @@ public enum PermissionPage: CaseIterable, Sendable {
         return [
             "Go to Privacy & Security → \(name). The button below opens it.",
             "Click + under the list and select Proofly. If + shows a menu, look under Recently Requested first. Choose App… opens the file picker.",
-            "Click Choose Apps and add the apps you write in. Leave each one on Always: with Ask First, Proofly stays quiet.",
+            "Click Choose Apps and add the apps you write in. Set each one to Always; macOS adds it as Ask First.",
         ]
     }
 
@@ -134,10 +134,10 @@ public enum AccessStatus: Equatable, Sendable {
         case .allApps: return ["Allowed."]
         case .works(let app):
             return ["Allowed in \(app). Proofly also works in other apps you added, if they are set to Always. Everywhere else it stays quiet.",
-                    "To add an app, \(row). Leave the app on Always."]
+                    "To add an app, \(row). Then set the app to Always; macOS adds it as Ask First."]
         case .notYet(let app):
             return ["\(app) is not allowed yet, or it is set to Ask First. It must be set to Always.",
-                    "To change this, \(row). Add \(app) if it is missing."]
+                    "To change this, \(row). Add \(app) if it is missing, and set it to Always; macOS adds it as Ask First."]
         case .unknown:
             return ["You chose some apps, but Proofly is not allowed in any app that is open now. With Ask First, it stays quiet.",
                     "Open an app you chose. If nothing changes here, \(row) and set the app to Always."]
