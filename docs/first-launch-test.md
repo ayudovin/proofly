@@ -6,12 +6,10 @@ browser downloaded, and only the user may approve the app in System Settings.
 ## Before you start
 
 - A Mac with macOS 27.3.1 and a **new user account** that never had Proofly. Write down the version and build of macOS.
-- `Proofly.dmg`, downloaded with Safari. A file copied by AirDrop, USB or Terminal does not count. Use only one of these:
-  - **The exact release candidate**, the file that `scripts/release.sh` made, in a place that only you can open, such as its draft on GitHub.
-    Never publish it for this test, not as a pre-release either, and never let it become the latest release.
-  - **A test build** with a throwaway certificate and its own bundle ID. The check in step 2 of the README then needs these two.
-
-  Never put any other build with the real certificate on the web.
+- The **draft** of the release on GitHub, made with `scripts/release.sh`, see [Releasing](releasing.md#on-that-day). Log in to GitHub in Safari in the new user
+  account, download `Proofly.dmg` from the draft, and log out again after the test. A file copied by AirDrop, USB or Terminal does not count.
+- Never publish a build for this test, not as a pre-release either. Put no other build with the real certificate on the web.
+- If the test fails, do not publish the draft. Fix the cause and [start over](releasing.md#start-over-with-the-same-version).
 - Do not change the security settings beforehand, and use Terminal only for the check in step 2 of the README. If another step only works
   that way, the test has failed.
 
