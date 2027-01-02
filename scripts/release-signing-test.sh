@@ -319,6 +319,11 @@ PATH=$dir/wrong:$PATH stops "not signed as Proofly" "a change on the way into th
 with_program cp 'ln -s "$2" "$3"'
 PATH=$dir/wrong:$PATH stops "only a link" "so is a link in the image" "$image" "$dir/two.app" "$dir/refused.dmg"
 rm "$dir/wrong/cp"
+with_program hdiutil 'if [ "$1" = create ]; then echo "create failed - Resource busy" >&2; exit 1; fi; exec /usr/bin/hdiutil "$@"'
+PATH=$dir/wrong:$PATH stops "could not be made" "it says so if macOS cannot make the image" "$image" "$dir/two.app" "$dir/refused.dmg"
+with_program hdiutil 'if [ "$1" = create ] && [ ! -e "$0.failed" ]; then touch "$0.failed"; exit 1; fi; exec /usr/bin/hdiutil "$@"'
+PATH=$dir/wrong:$PATH "$image" "$dir/two.app" "$dir/second-try.dmg" > "$dir/log" 2>&1 || { cat "$dir/log"; fail "a disk image at the second try"; }
+ok "it tries again if macOS is busy"
 with_program hdiutil '[ "$1" != detach ] || exit 1; exec /usr/bin/hdiutil "$@"'
 PATH=$dir/wrong:$PATH stops "could not be closed" "an image that cannot be closed is not finished" "$image" "$dir/two.app" "$dir/refused.dmg"
 for open in "$dir"/tmp/proofly-image.*/open; do hdiutil detach -quiet -force "$open"; rm -rf "$(dirname "$open")"; done

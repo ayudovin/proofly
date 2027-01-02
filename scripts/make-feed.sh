@@ -49,7 +49,7 @@ app=$temp/image/Proofly.app
 [ -d "$app" ] && [ ! -L "$app" ] && [ "$(ls -d "$temp"/image/*.app | wc -l)" -eq 1 ] || fail "The update file must hold Proofly.app and no other app."
 check_app "$app" "$test_feed"
 oldest=$(setting "$app" LSMinimumSystemVersion)
-case "$file" in *.dmg) hdiutil detach -quiet "$temp/image" || fail "The disk image cannot be closed." ;; esac
+case "$file" in *.dmg) hdiutil detach -quiet "$temp/image" || { sleep 2; hdiutil detach -quiet -force "$temp/image"; } || fail "The disk image cannot be closed." ;; esac
 
 # Sparkle's tools get the private key, so they come from a new folder, checked against the checksum in Package.swift.
 use_new_caches "$temp/new-caches"
