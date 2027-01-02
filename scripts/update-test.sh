@@ -110,7 +110,8 @@ if [ ! -f "$work/id" ]; then
         new_feed update --change-update-key
     }
     # Before that, because two downloads into the same empty cache disturb each other
-    swift package --scratch-path "$work/tools" resolve > "$dir/build.log" 2>&1 || { cat "$dir/build.log"; fail "getting Sparkle's tools"; }
+    ( . scripts/new-caches.sh; use_new_caches "$NEW_CACHES"; swift package --scratch-path "$work/tools" resolve ) > "$dir/build.log" 2>&1 || { cat "$dir/build.log"; fail "getting Sparkle's tools"; }
+    compgen -G "$NEW_CACHES/Library/Caches/org.swift.swiftpm/artifacts/*" > /dev/null || fail "Sparkle's tools are not in the shared cache"
     for name in C D; do  # the checks of the feeds change the files in the first one
         mkdir "$work/repo-$name"
         cp -R "$work/repo/scripts" "$work/repo/Sources" "$work/repo/"Package.* "$work/repo/"*.env "$work/repo-$name/"
