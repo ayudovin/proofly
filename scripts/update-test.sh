@@ -108,6 +108,8 @@ if [ ! -f "$work/id" ]; then
         grep -q "not the backup of the key that installed copies expect" "$dir/wrong-key.log" && [ ! -e "$result/appcast.xml" ] || { echo "another message for the wrong backup"; exit 1; }
         new_feed update --change-update-key
     }
+    # Before that, because two downloads into the same empty cache disturb each other
+    swift package --scratch-path "$work/tools" resolve > "$dir/build.log" 2>&1 || { cat "$dir/build.log"; fail "getting Sparkle's tools"; }
     for name in C D; do  # the checks of the feeds change the files in the first one
         mkdir "$work/repo-$name"
         cp -R "$work/repo/scripts" "$work/repo/Sources" "$work/repo/"Package.* "$work/repo/"*.env "$work/repo-$name/"
@@ -131,7 +133,6 @@ if [ ! -f "$work/id" ]; then
     make_feed --test-feed "$feed" "$work/feed" || { cat "$dir/build.log"; fail "making the feed"; }
     ok "a feed is made only for an app with the right ID, certificate, update key and feed address"
     # The same feed for another app, correctly signed.
-    swift package --scratch-path "$work/tools" resolve > "$dir/build.log" 2>&1 || { cat "$dir/build.log"; fail "getting Sparkle's tools"; }
     sed "s/>$id</>$id-other</" "$work/feed/appcast.xml" | unsigned > "$work/feed/other.xml"
     printf '%s\n' "$password" | "$keys" update-key "$work/update/proofly-update-key.backup" |
         "$(ls -d "$work"/tools/artifacts/*/Sparkle/bin)/sign_update" --ed-key-file - "$work/feed/other.xml" > /dev/null

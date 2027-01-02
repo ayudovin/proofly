@@ -142,7 +142,19 @@ clean_mac() {  # the owner's own Proofly was started by a bot, and does not coun
 reset_github
 clean_mac
 
-in_terminal() { local status=0; PATH=$dir/tools:$PATH scripts/release-test/terminal.exp "$@" > "$dir/log" 2>&1 || status=$?; return $status; }
+in_terminal() {  # If it hangs, this shows what still runs, before the limit of the CI job stops everything.
+    local status=0 job limit=$((SECONDS + 420))
+    PATH=$dir/tools:$PATH scripts/release-test/terminal.exp "$@" > "$dir/log" 2>&1 & job=$!
+    while kill -0 "$job" 2> /dev/null; do
+        if [ "$SECONDS" -ge "$limit" ]; then
+            { echo; echo "It hangs. Still running:"; /bin/ps -axo pid,ppid,pgid,stat,etime,wchan,tty,command | grep -F -e "$dir" -e " $job " | cut -c1-250; } >> "$dir/log"
+            kill -9 "$job"
+        fi
+        sleep 0.1
+    done
+    wait "$job" || status=$?
+    return $status
+}
 shows() { grep -qF -- "$1" "$dir/log" || fail "$2: it does not show \"$1\""; }
 nothing_left() {  # of the keychain and the other temporary files, when the command has ended. A killed one or a closed window gets some seconds.
     for _ in $(seq "${patience:-1}"); do [ -n "$(ls "$dir/tmp" | grep '^proofly' || true)" ] || return 0; sleep 1; done

@@ -1,7 +1,7 @@
 #!/usr/bin/expect -f
 # Runs a program in a terminal of its own, for release-test.sh: terminal.exp <program and arguments> -- [<text to wait for> <what to type>]...
 # Instead of text to type: CTRL-C, CTRL-Z, CTRL-\\, CLOSE (the window closes), KILL (kill -9), WAIT with a file that must appear, or RUN with a command. Prints what the terminal shows.
-set timeout 480
+set timeout 300
 trap SIG_DFL {SIGINT SIGQUIT}  ;# a shell lets its background jobs ignore these, and the program would inherit that
 set split [lsearch -exact $argv --]
 set steps [lrange $argv [expr {$split + 1}] end]
