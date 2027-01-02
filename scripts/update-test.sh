@@ -492,7 +492,9 @@ fi
 # --- A new update key
 
 if part key; then
-    fresh; launch
+    fresh
+    defaults write "$id" checkForUpdates -bool false  # or Sparkle asks at the second launch
+    launch
     offer D; tell "choose Check for Updates…"
     refused "a feed with the new update key, when the release that changes the key was skipped," "feed is improperly signed"
     offer C; tell "choose Check for Updates…"; installed 0.93
