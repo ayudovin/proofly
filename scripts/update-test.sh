@@ -21,6 +21,7 @@ dir=$(cd "$dir" && pwd -P)
 work=${WORK:-$dir/work}
 fail() { echo "FAIL $1"; [ ! -f "$dir/app.log" ] || tail -15 "$dir/app.log"; exit 1; }
 ok() { echo "ok   $1"; }
+. scripts/patiently.sh
 unsigned() { sed -e '/<!-- sparkle-signatures:/{' -e 's/<!-- .*//' -e q -e '}'; }  # a feed without the signature. It starts right after the last tag.
 
 # --- The two versions, their keys and the feed
@@ -287,7 +288,7 @@ if part place; then
     mkdir -p "$dir/Disk" "$temporary/AppTranslocation/0/d"
     for place in "$dir/Disk" "$temporary/AppTranslocation/0/d" "$temporary"; do
         if [ "$place" = "$temporary" ]; then cp -R "$work/B/Proofly.app" "$place/"
-        else hdiutil attach -quiet -readonly -nobrowse -noautoopen -mountpoint "$place" "$work/www/Proofly.dmg"; disks+=("$place"); fi
+        else patiently hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$place" "$work/www/Proofly.dmg"; disks+=("$place"); fi
         app=$place/Proofly.app
         launch 0.92
         until_true 10 shows "Move Proofly to Applications" || fail "no warning in $place: $answer"

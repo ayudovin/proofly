@@ -10,6 +10,7 @@ export TMPDIR=$dir/tmp  # shows what the scripts leave behind
 trap 'exit 1' INT TERM
 fail() { echo "FAIL $1"; exit 1; }
 ok() { echo "ok   $1"; }
+. scripts/patiently.sh
 export NEW_CACHES=$dir/new-caches  # one for all calls of the scripts below. A release does not take it.
 keychain_settings() { security default-keychain; security login-keychain; security list-keychains; security dump-trust-settings; security dump-trust-settings -d; } 2>&1
 before=$(keychain_settings || true)
@@ -259,7 +260,7 @@ after_prompt() { until compgen -G "$dir/tmp/proofly-keys.*" > /dev/null; do slee
 # Xcode sometimes opens a disk image in the temporary folder, so the same is done here.
 mkdir "$dir/disk"; echo x > "$dir/disk/file"
 hdiutil create -quiet -srcfolder "$dir/disk" "$dir/disk.dmg"
-open_disk() { local place; place=$(ls -d "$dir"/tmp/proofly-feed.*)/mounts/one; mkdir -p "$place"; hdiutil attach -quiet -readonly -nobrowse -noautoopen -mountpoint "$place" "$dir/disk.dmg"; }
+open_disk() { local place; place=$(ls -d "$dir"/tmp/proofly-feed.*)/mounts/one; mkdir -p "$place"; patiently hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$place" "$dir/disk.dmg"; }
 change_tool() { open_disk; echo x >> "$(ls -d "$dir"/tmp/proofly-feed.*/build/artifacts/*/Sparkle/bin)/BinaryDelta"; }
 stops "changed before they were used" "a tool that changed while the password is typed is not used" "$repo/scripts/make-feed.sh" "$dir/feed" https://example.com "$update_backup" < <(after_prompt change_tool)
 if compgen -G "$dir/tmp/proofly-feed.*" > /dev/null; then fail "a disk image in the temporary folder keeps it from being deleted"; fi
@@ -319,9 +320,9 @@ PATH=$dir/wrong:$PATH stops "not signed as Proofly" "a change on the way into th
 with_program cp 'ln -s "$2" "$3"'
 PATH=$dir/wrong:$PATH stops "only a link" "so is a link in the image" "$image" "$dir/two.app" "$dir/refused.dmg"
 rm "$dir/wrong/cp"
-with_program hdiutil 'if [ "$1" = create ]; then echo "create failed - Resource busy" >&2; exit 1; fi; exec /usr/bin/hdiutil "$@"'
+with_program hdiutil 'if [ "$1" = create ]; then echo "create failed - No space left on device" >&2; exit 1; fi; exec /usr/bin/hdiutil "$@"'
 PATH=$dir/wrong:$PATH stops "could not be made" "it says so if macOS cannot make the image" "$image" "$dir/two.app" "$dir/refused.dmg"
-with_program hdiutil 'if [ "$1" = create ] && [ ! -e "$0.failed" ]; then touch "$0.failed"; exit 1; fi; exec /usr/bin/hdiutil "$@"'
+with_program hdiutil 'if [ ! -e "$0.$1" ]; then touch "$0.$1"; echo "$1 failed - Resource temporarily unavailable" >&2; exit 1; fi; exec /usr/bin/hdiutil "$@"'
 PATH=$dir/wrong:$PATH "$image" "$dir/two.app" "$dir/second-try.dmg" > "$dir/log" 2>&1 || { cat "$dir/log"; fail "a disk image at the second try"; }
 ok "it tries again if macOS is busy"
 with_program hdiutil '[ "$1" != detach ] || exit 1; exec /usr/bin/hdiutil "$@"'
@@ -336,7 +337,7 @@ sum=$(shasum "$dir/Proofly.dmg")
 stops "already exists" "an existing disk image is not replaced" "$image" "$dir/two.app" "$dir/Proofly.dmg"
 [ "$sum" = "$(shasum "$dir/Proofly.dmg")" ] || fail "the disk image changed"
 mkdir "$dir/open"
-hdiutil attach -quiet -readonly -nobrowse -noautoopen -mountpoint "$dir/open" "$dir/Proofly.dmg"
+patiently hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$dir/open" "$dir/Proofly.dmg"
 contents=$(ls -A "$dir/open" | tr '\n' ' ') shortcut=$(readlink "$dir/open/Applications" || true)
 code_hash() { codesign -dvvv "$1" 2>&1 | sed -n 's/^CDHash=//p'; }
 same=; if codesign --verify --deep --strict -R="$(requirement "$dir/two.app")" "$dir/open/Proofly.app" && [ "$(code_hash "$dir/open/Proofly.app")" = "$(code_hash "$dir/two.app")" ]; then same=1; fi

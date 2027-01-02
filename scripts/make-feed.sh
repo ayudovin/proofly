@@ -32,6 +32,7 @@ if [ -n "$change" ]; then [ -n "$UPDATE_KEY_CHANGE" ] || fail "UPDATE_KEY_CHANGE
 else [ -z "$UPDATE_KEY_CHANGE" ] || fail "update.env changes the update key. That needs --change-update-key, see docs/releasing.md."; fi
 [ ! -e "$folder/appcast.xml" ] || fail "$folder/appcast.xml already exists."
 . ./scripts/check-app.sh
+. ./scripts/patiently.sh
 
 temp=$(mktemp -d "${TMPDIR:-/tmp}/proofly-feed.XXXXXX")
 . ./scripts/new-caches.sh
@@ -41,7 +42,7 @@ trap 'exit 1' INT TERM HUP QUIT
 file=$folder/$(ls -A "$folder")
 mkdir "$temp/image"
 case "$file" in
-    *.dmg) hdiutil attach -quiet -readonly -nobrowse -noautoopen -mountpoint "$temp/image" "$file" </dev/null || fail "The disk image cannot be opened." ;;
+    *.dmg) patiently hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$temp/image" "$file" || fail "The disk image cannot be opened." ;;
     *.zip) ditto -xk "$file" "$temp/image" || fail "The zip cannot be opened." ;;
     *) fail "The update file must be a disk image or a zip." ;;
 esac

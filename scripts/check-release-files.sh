@@ -14,6 +14,7 @@ cd "$(dirname "$0")/.."
 . ./scripts/version.sh
 . ./scripts/update-settings.sh
 . ./scripts/check-app.sh
+. ./scripts/patiently.sh
 
 temp=$(mktemp -d "${TMPDIR:-/tmp}/proofly-check.XXXXXX")
 mkdir "$temp/image"
@@ -21,7 +22,7 @@ mkdir "$temp/image"
 use_new_caches "$temp/new-caches"
 trap 'hdiutil detach -quiet "$temp/image" 2>/dev/null || hdiutil detach -quiet -force "$temp/image" 2>/dev/null || true; remove_with_caches "$temp"' EXIT
 trap 'exit 1' INT TERM HUP QUIT
-hdiutil attach -quiet -readonly -nobrowse -noautoopen -mountpoint "$temp/image" "$folder/Proofly.dmg" < /dev/null || fail "The disk image cannot be opened."
+patiently hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$temp/image" "$folder/Proofly.dmg" || fail "The disk image cannot be opened."
 app=$temp/image/Proofly.app
 check_app "$app"
 # What macOS remembers with the permission. It must stay the same in every release.

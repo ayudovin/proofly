@@ -24,6 +24,7 @@ cd "$(dirname "$0")/.."
 . ./scripts/version.sh
 . ./scripts/update-settings.sh
 . ./scripts/check-app.sh
+. ./scripts/patiently.sh
 check_app "$app" "$test_feed"
 
 dir=$(mktemp -d "${TMPDIR:-/tmp}/proofly-image.XXXXXX")
@@ -42,25 +43,16 @@ close_image() {
     done
     hdiutil detach -quiet -force "$dir/open"
 }
-three_times() {  # what it does, command. macOS can be busy with another disk image, or still look at the new files.
-    what=$1; shift
-    for _ in 1 2 3; do
-        if "$@" < /dev/null > "$dir/log" 2>&1; then return; fi
-        sleep 2
-    done
-    cat "$dir/log" >&2
-    fail "The disk image could not be $what."
-}
 trap clean EXIT
 trap 'exit 1' INT TERM HUP QUIT
 
 mkdir "$dir/files" "$dir/open"
 cp -R "$app" "$dir/files/Proofly.app"
 ln -s /Applications "$dir/files/Applications"
-three_times made hdiutil create -ov -volname Proofly -srcfolder "$dir/files" -fs APFS -format UDZO "$image"
+patiently hdiutil create -ov -volname Proofly -srcfolder "$dir/files" -fs APFS -format UDZO "$image" || fail "The disk image could not be made."
 
 # Look at what people will get. Opening it also compares the checksums.
-three_times opened hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$dir/open" "$image"
+patiently hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$dir/open" "$image" || fail "The disk image could not be opened."
 [ "$(ls -A "$dir/open" | tr '\n' ' ')" = "Applications Proofly.app " ] || fail "The disk image has other files: $(ls -A "$dir/open")"
 [ "$(readlink "$dir/open/Applications")" = /Applications ] || fail "The shortcut to Applications is wrong."
 check_app "$dir/open/Proofly.app" "$test_feed"
