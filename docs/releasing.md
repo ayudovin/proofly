@@ -136,7 +136,12 @@ steps are the same there.
 6. **Type the version,** for example `v0.4`, to upload a draft. Nothing is public yet. Anything else stops here and keeps the files.
 
    You should see `The draft v0.4 is complete`.
-7. **For the first release,** do the [First launch test](first-launch-test.md) with this draft now.
+7. **For the first release,** do the [First launch test](first-launch-test.md) with this draft now. It restarts the Mac. Afterwards log in to your own
+   account, do steps 1 and 2 of [Start clean](#start-clean) again, and go back to the folder:
+
+   ```sh
+   cd ~/proofly-release
+   ```
 8. **Check the draft again right before you publish it:**
 
    ```sh
@@ -244,18 +249,22 @@ brings the new one. Every later release is signed with the new key. You need the
    ./scripts/release.sh --change-update-key /Volumes/Keys/proofly-certificate/proofly-certificate.backup /Volumes/Keys/proofly-update-key/proofly-update-key.backup
    ```
 
-   The summary must say `THIS RELEASE CHANGES THE UPDATE KEY`. Without the option, or with another old key than in the last release, it stops before it asks for
+   The summary must say `THIS RELEASE CHANGES THE UPDATE KEY`. Without the option, or with another old key than in the last release, it stops
+   before it asks for
    a password.
-4. **When it is published and checked,** empty `UPDATE_KEY_CHANGE_FROM=` again. From the next release on, use the backup of the new key and the normal command. It stops if you forget
+4. **When it is published and checked,** empty `UPDATE_KEY_CHANGE_FROM=` again. From the next release on, use the backup of the new key and
+   the normal command. It stops if you forget
    this step.
 
-**Copies that skip the change cannot update any more.** They refuse every later release. A check by itself says nothing, and a check by hand shows an error about
+**Copies that skip the change cannot update any more.** They refuse every later release. A check by itself says nothing, and a check by hand
+shows an error about
 an improperly signed feed. So:
 
 - Keep the change as the latest release for as long as you can, at least some weeks. A copy looks for updates once a day, only while it
   runs and only if its user allowed that.
 - Put only the change into this release, so that you do not need another one soon.
-- Write in the text of the change and of the releases after it: "If Proofly does not find this update, download it here and replace Proofly in Applications." That
+- Write in the text of the change and of the releases after it: "If Proofly does not find this update, download it here and replace Proofly
+  in Applications." That
   is all those users have to do. Their settings and the permission stay, because the certificate is the same.
 
 ### A key is stolen
@@ -280,7 +289,8 @@ Proofly from the permission list and allow the new one. Macs that keep the old e
 A lost password counts as a lost key. Make a new one as in [Create the keys](#create-the-keys-once), in a new folder.
 
 **The update key.** Installed copies cannot update any more, and users download the next version by hand. In `update.env`, put the new key into
-`UPDATE_PUBLIC_KEY` and write `UPDATE_KEY_CHANGE_FROM=lost`. Make that one release with `--change-update-key` as above, but with the backup of the **new** key. Then
+`UPDATE_PUBLIC_KEY` and write `UPDATE_KEY_CHANGE_FROM=lost`. Make that one release with `--change-update-key` as above, but with the backup
+of the **new** key. Then
 empty the line again.
 
 **The certificate.** An update with a new certificate works, but users must allow Proofly again.
@@ -291,21 +301,24 @@ empty the line again.
 
 It stops at the first failure:
 
-1. It checks that no bot runs and nothing else uses the Terminal window, that the checkout is new and every file in it is the same as in the commit, that the README has
+1. It checks that no bot runs and nothing else uses the Terminal window, that the checkout is new and every file in it is the same as in the
+   commit, that the README has
    the fingerprint of the release certificate, that this commit is `main` on GitHub and CI has passed for it, that the version and build number
    are higher than in every release, that the tag is free, and that the update key is the one of the last release. None of this needs the login for GitHub.
 2. It builds from a copy of the commit in a temporary folder with `./build.sh --release`. Only when the app is complete does this ask for
    the password of the certificate. It signs, and locks and deletes the keychain with the certificate right after the last signature.
 3. It makes the disk image and gets Sparkle's tools. Then it asks for the password of the update key and makes the signed feed. The two keys are
    never open at the same time.
-4. It checks the finished files against the commit: signatures, designated requirement, entitlements, version, build number and addresses. They must not change
+4. It checks the finished files against the commit: signatures, designated requirement, entitlements, version, build number and addresses.
+   They must not change
    meanwhile.
 5. It saves the files. Only now does it use `gh`, and checks the login, that immutable releases are on, and that no other draft is in the way. If one of
    these is wrong, the files are kept for `--continue`.
 6. It shows the summary. After your confirmation it repeats the checks, adds the tag, uploads the files to a draft, downloads them again
    and compares them. It never publishes.
 
-`--continue` accepts a tag and a draft of this version only if they are for the same commit and the same files. It never replaces anything else. Do not change the
+`--continue` accepts a tag and a draft of this version only if they are for the same commit and the same files. It never replaces anything
+else. Do not change the
 text of the draft, because the command recognizes its own draft by it. If the draft is complete, it only checks it.
 
 The keychain is also deleted after an error, after Ctrl-C and when the Terminal is closed. After `kill -9`, a second small program does that.
@@ -323,7 +336,8 @@ the file proves that nobody changed it. Neither needs the backup of the other ke
 
 `release-keys.sh restore` puts the certificate into a keychain file of its own, with a random password that is never shown. It locks after each release, after
 10 minutes without use, or when the Mac sleeps. Then nothing can open it: delete the file and restore it again. The key in it cannot be exported.
-**While it is unlocked, the file is as sensitive as the backup with its password.** Delete it right after use, also if a script was killed by force (`kill -9`) or the
+**While it is unlocked, the file is as sensitive as the backup with its password.** Delete it right after use, also if a script was killed by
+force (`kill -9`) or the
 Mac crashed.
 
 `release-keys.sh update-key` writes the private update key to a pipe, for `make-feed.sh`. It refuses to show it in a terminal.
@@ -394,7 +408,8 @@ This signs the disk image and writes `appcast.xml` next to it. The folder must h
 The script first opens the disk image and checks the app inside as above, also its bundle ID. Then it gets Sparkle's tools and compares their
 checksum. Only when all of that is ready does it ask for the password of the update key.
 
-For the release that [changes the update key](#change-the-update-key) it needs `--change-update-key` and the backup of the old key, and `update.env` must name both.
+For the release that [changes the update key](#change-the-update-key) it needs `--change-update-key` and the backup of the old key, and
+`update.env` must name both.
 It then checks the finished feed with the old public key.
 
 Installed copies refuse an update file that was changed after this, and a feed with any change before its signature block at the end.
@@ -408,12 +423,14 @@ and do not learn about the newer version. They never go back to an older version
 ### Try an update
 
 `./scripts/update-test.sh <model.gguf>` builds two versions with throwaway keys and a made-up bundle ID, and updates one to the other from
-a server on this Mac. It checks the warning on the disk image, consent, focus, changed files, a paused download, a change of the update key and an update while the model is loaded.
+a server on this Mac. It checks the warning on the disk image, consent, focus, changed files, a paused download, a change of the update key
+and an update while the model is loaded.
 `IDLE_SECONDS=120` makes it wait until nobody uses the Mac, because its windows take the focus. `WORK=<new folder>` keeps the two versions,
 and `PARTS="refuse paused"` then runs only some of the parts again.
 
 To rehearse with the real keys, build versions A and B with `./build.sh --release --test-feed <address>`, so that A looks there for B, and make the
-disk image and the feed with `make-disk-image.sh` and `make-feed.sh`, both with `--test-feed <address>`. Do not publish these builds: they never look at the public feed. They are marked as test
+disk image and the feed with `make-disk-image.sh` and `make-feed.sh`, both with `--test-feed <address>`. Do not publish these builds: they
+never look at the public feed. They are marked as test
 builds, and both scripts refuse them without `--test-feed`.
 
 ### Keychain settings of this Mac
@@ -429,5 +446,6 @@ The scripts never print the private keys or the password, pass them as arguments
 - While a script runs, they are in the memory of its shell and of `openssl`, `swift` or `security`. Programs with administrator rights could read them there.
 - While restoring, the certificate's key is for a moment in a temporary file with older encryption (3DES), because macOS does not
   import AES there. Its password is random, used once and never saved.
-- While the keychain is unlocked, programs running as you can ask `codesign` to sign with the certificate. During a release that is only while the app is signed.
+- While the keychain is unlocked, programs running as you can ask `codesign` to sign with the certificate. During a release that is only
+  while the app is signed.
 - Users have to trust the owner's Mac. There is no public record of the build.
