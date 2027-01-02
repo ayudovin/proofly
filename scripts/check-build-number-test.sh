@@ -9,7 +9,7 @@ git init -q --bare "$dir/origin"
 git init -q "$dir/work"
 mkdir "$dir/work/scripts"
 cp build.sh "$dir/work/"
-cp scripts/check-build-number.sh scripts/version.sh "$dir/work/scripts/"
+cp scripts/check-build-number.sh scripts/version.sh scripts/new-caches.sh "$dir/work/scripts/"
 cd "$dir/work"
 git remote add origin "$dir/origin"
 
