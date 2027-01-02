@@ -4,7 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 dir=$(mktemp -d)
-trap 'rm -rf "$dir"' EXIT
+trap 'for open in "$dir/open" "$dir"/tmp/proofly-image.*/open; do hdiutil detach -quiet -force "$open" 2>/dev/null || true; done; rm -rf "$dir"' EXIT
 mkdir "$dir/tmp"
 export TMPDIR=$dir/tmp  # shows what the scripts leave behind
 trap 'exit 1' INT TERM

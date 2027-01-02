@@ -27,7 +27,7 @@ if [ "${1-}" != --fixed-environment ]; then
     esac
     exec /usr/bin/env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin LC_ALL=C HOME="$HOME" TMPDIR="${TMPDIR:-/tmp}" TERM="${TERM:-dumb}" \
         GH="$(command -v gh || true)" GH_PROMPT_DISABLED=1 GH_NO_UPDATE_NOTIFIER=1 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_SYSTEM=/dev/null GIT_CONFIG_GLOBAL=/dev/null \
-        GIT_ATTR_NOSYSTEM=1 XDG_CONFIG_HOME=/dev/null GH_CONFIG_DIR="${GH_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/gh}" xcrun_nocache=1 \
+        GIT_ATTR_NOSYSTEM=1 XDG_CONFIG_HOME=/dev/null GH_CONFIG_DIR="${GH_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/gh}" \
         GIT_NO_REPLACE_OBJECTS=1 GIT_TERMINAL_PROMPT=0 \
         /bin/bash "$(cd "$(dirname "$0")" && pwd -P)/release.sh" --fixed-environment "${files[@]}"
 fi

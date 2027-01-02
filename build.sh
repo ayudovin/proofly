@@ -20,7 +20,7 @@ if [ "$1" = --release ]; then
     [ -z "$UPDATE_PUBLIC_KEY" ] || [ "$UPDATE_PUBLIC_KEY" = "$(sed -n 's/^UPDATE_PUBLIC_KEY=//p' update.env)" ] ||
         { rm -rf build/release; echo "UPDATE_PUBLIC_KEY is not the key in update.env. Only that one can be used." >&2; exit 1; }
     exec /usr/bin/env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin LC_ALL=C HOME="$HOME" TMPDIR="${TMPDIR:-/tmp}" SSH_AUTH_SOCK="$SSH_AUTH_SOCK" \
-        GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_ATTR_NOSYSTEM=1 XDG_CONFIG_HOME=/dev/null xcrun_nocache=1 \
+        GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_ATTR_NOSYSTEM=1 XDG_CONFIG_HOME=/dev/null \
         RELEASE_KEYCHAIN="$RELEASE_KEYCHAIN" KEEP_UNLOCKED="$KEEP_UNLOCKED" CERTIFICATE_BACKUP="$CERTIFICATE_BACKUP" \
         /bin/sh "$ROOT/build.sh" --fixed-environment "$@"
 fi
@@ -53,6 +53,11 @@ fi
 . ./scripts/version.sh
 
 if [ -n "$RELEASE" ]; then
+    SOURCE=$(mktemp -d "${TMPDIR:-/tmp}/proofly-release.XXXXXX")
+    trap 'rm -rf "$SOURCE"' EXIT  # replaced below
+    trap 'exit 1' INT TERM HUP
+    . ./scripts/new-caches.sh
+    use_new_caches "$SOURCE/.new-caches"  # also for the first call of git
     ./scripts/check-build-number.sh
     COMMIT=$(git rev-parse HEAD)
     changes=$(git status --porcelain --untracked-files=all)
@@ -82,7 +87,6 @@ if [ -n "$RELEASE" ]; then
     fi
 
     . ./scripts/private-keychain-home.sh
-    SOURCE=
     UNLOCKED=1
     lock_keychain() {  # and delete it, if this script made it
         [ -n "$UNLOCKED" ] || return 0
@@ -98,7 +102,7 @@ if [ -n "$RELEASE" ]; then
         cd "$ROOT"
         failed=
         lock_keychain || failed=1
-        [ -z "$SOURCE" ] || rm -rf "$SOURCE"
+        rm -rf "$SOURCE"
         rm -rf "$ROOT/build/release.unfinished"
         remove_private_home || failed=1
         [ -z "$failed" ] || exit 1
@@ -113,13 +117,10 @@ if [ -n "$RELEASE" ]; then
     [ -n "$CERTIFICATE_BACKUP" ] || list_keychain
 
     # Only committed files, and nothing from earlier builds. Ignored files stay out too.
-    SOURCE=$(mktemp -d "${TMPDIR:-/tmp}/proofly-release.XXXXXX")
     git archive --output="$SOURCE/source.tar" "$COMMIT"
     tar -xf "$SOURCE/source.tar" -C "$SOURCE"
     cd "$SOURCE"
     rm -rf .build  # everything in it is made new
-    . ./scripts/new-caches.sh
-    use_new_caches "$SOURCE/.build/new-caches"
     # A release that cannot update itself could never be repaired. The messages do not show the values: one could be a private key by mistake.
     . ./scripts/update-settings.sh
 else
