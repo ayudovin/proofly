@@ -55,7 +55,7 @@ fi
 if [ -n "$RELEASE" ]; then
     SOURCE=$(mktemp -d "${TMPDIR:-/tmp}/proofly-release.XXXXXX")
     trap 'rm -rf "$SOURCE"' EXIT  # replaced below
-    trap 'exit 1' INT TERM HUP
+    trap 'exit 1' INT TERM HUP QUIT
     . ./scripts/new-caches.sh
     use_new_caches "$SOURCE/.new-caches"  # also for the first call of git
     ./scripts/check-build-number.sh
@@ -108,7 +108,7 @@ if [ -n "$RELEASE" ]; then
         [ -z "$failed" ] || exit 1
     }
     trap clean EXIT
-    trap 'exit 1' INT TERM HUP
+    trap 'exit 1' INT TERM HUP QUIT
     list_keychain() {  # On macOS 15 and 26, codesign also needs the keychain in a search list. It gets a private one.
         make_private_home "$RELEASE_KEYCHAIN"
         HOME="$PRIVATE_HOME" security find-identity -p codesigning | grep -q " $SIGN " ||

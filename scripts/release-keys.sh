@@ -11,7 +11,7 @@
 # See docs/releasing.md for what remains.
 set -euo pipefail
 set +xva  # no tracing, which would print secrets, and no automatic export to other programs
-export LC_ALL=C  # the character ranges below depend on the language otherwise
+export PATH=/usr/bin:/bin:/usr/sbin:/sbin LC_ALL=C  # the character ranges below depend on the language otherwise
 umask 077
 unset PASSWORD KEY CERTIFICATE UPDATE_KEY AGAIN ONCE KEYCHAIN_PASSWORD CDPATH
 NAME="Proofly Release"
@@ -28,12 +28,12 @@ terminal=$(stty -g 2>/dev/null) || terminal=
 unfinished=
 clean() {
     rm -rf "$temp"
-    [ -z "$unfinished" ] || rm -f "$unfinished"
+    [ -z "$unfinished" ] || { rm -f "$unfinished"; echo "Removed the unfinished keychain." >&2; }
     [ -z "$terminal" ] || stty "$terminal"  # Ctrl-C at the password prompt would leave typing invisible
     remove_private_home || exit 1
 }
 trap clean EXIT
-trap 'exit 1' INT TERM HUP
+trap 'echo "Stopped." >&2; exit 1' INT TERM HUP QUIT
 
 read_password() {  # prompt, variable
     if [ -t 0 ]; then

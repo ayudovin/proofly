@@ -43,7 +43,7 @@ close_image() {
     hdiutil detach -quiet -force "$dir/open"
 }
 trap clean EXIT
-trap 'exit 1' INT TERM HUP
+trap 'exit 1' INT TERM HUP QUIT
 
 mkdir "$dir/files" "$dir/open"
 cp -R "$app" "$dir/files/Proofly.app"

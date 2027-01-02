@@ -29,7 +29,7 @@ for line in comment.split(separator: "\n") {
 }
 guard values["length"] == String(start), comment.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix("-->"),
       comment.components(separatedBy: "-->").count == 2, isSigned(feed[..<start], values["edSignature"])
-else { stop("The feed is not signed with the update key in update.env, or was changed.") }
+else { stop("The feed is not signed with the expected update key, or was changed.") }
 
 // Only the signed part counts.
 guard let document = try? XMLDocument(data: feed[..<start]), let items = try? document.nodes(forXPath: "//item"), items.count == 1,
@@ -45,5 +45,5 @@ for (what, found, wanted) in [
     ("size", file.attribute(forName: "length")?.stringValue, String(update.count)),
 ] where found != wanted { stop("The feed has another \(what) than the release: \(found ?? "none") instead of \(wanted).") }
 guard isSigned(update, file.attribute(forName: "sparkle:edSignature")?.stringValue) else {
-    stop("The update file is not signed with the update key in update.env, or was changed.")
+    stop("The update file is not signed with the expected update key, or was changed.")
 }

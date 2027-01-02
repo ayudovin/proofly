@@ -4,6 +4,8 @@
 #
 #   check-release-files.sh <folder with Proofly.dmg and appcast.xml> <address of that folder on the web>
 set -e
+PATH=/usr/bin:/bin:/usr/sbin:/sbin LC_ALL=C
+export PATH LC_ALL
 fail() { echo "$1" >&2; exit 1; }
 [ $# = 2 ] && [ -f "$1/Proofly.dmg" ] && [ -f "$1/appcast.xml" ] || { sed -n '5s/^# *//p' "$0" >&2; exit 1; }
 folder=$(cd "$1" && pwd -P)
@@ -18,7 +20,7 @@ mkdir "$temp/image"
 . ./scripts/new-caches.sh
 use_new_caches "$temp/new-caches"
 trap 'hdiutil detach -quiet "$temp/image" 2>/dev/null || hdiutil detach -quiet -force "$temp/image" 2>/dev/null || true; rm -rf "$temp"' EXIT
-trap 'exit 1' INT TERM HUP
+trap 'exit 1' INT TERM HUP QUIT
 hdiutil attach -quiet -readonly -nobrowse -noautoopen -mountpoint "$temp/image" "$folder/Proofly.dmg" < /dev/null || fail "The disk image cannot be opened."
 app=$temp/image/Proofly.app
 check_app "$app"
@@ -38,5 +40,6 @@ for program in "$app/Contents/MacOS/"* "$app/Contents/Helpers/"* "$sparkle/Versi
 done
 
 [ "$(setting "$app" SURequireSignedFeed) $(setting "$app" SUVerifyUpdateBeforeExtraction)" = "true true" ] || fail "The app in the disk image accepts updates without a signature."
-swift scripts/check-feed.swift "$folder/appcast.xml" "$folder/Proofly.dmg" "$UPDATE_PUBLIC_KEY" "$address/Proofly.dmg" "$VERSION" "$BUILD" "$(setting "$app" LSMinimumSystemVersion)"
+swift scripts/check-feed.swift "$folder/appcast.xml" "$folder/Proofly.dmg" "$FEED_KEY" "$address/Proofly.dmg" "$VERSION" "$BUILD" "$(setting "$app" LSMinimumSystemVersion)"
+[ -z "$UPDATE_KEY_CHANGE" ] || echo "This release CHANGES THE UPDATE KEY."
 echo "The app, the disk image and the feed are signed with the release keys, version $VERSION ($BUILD)."
