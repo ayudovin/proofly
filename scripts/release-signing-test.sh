@@ -331,6 +331,18 @@ PATH=$dir/wrong:$PATH stops "could not be made" "it says so if macOS cannot make
 with_program hdiutil 'if [ ! -e "$0.$1" ]; then touch "$0.$1"; echo "$1 failed - Resource temporarily unavailable" >&2; exit 1; fi; exec /usr/bin/hdiutil "$@"'
 PATH=$dir/wrong:$PATH "$image" "$dir/two.app" "$dir/second-try.dmg" > "$dir/log" 2>&1 || { cat "$dir/log"; fail "a disk image at the second try"; }
 ok "it tries again if macOS is busy"
+cat > "$dir/lock.py" <<'P'
+import fcntl, os, sys, time
+file = open(sys.argv[1], "r+b")
+fcntl.flock(file, fcntl.LOCK_EX)
+child = os.fork()
+if child: open(sys.argv[2], "w").write(str(child))
+else: time.sleep(60)
+P
+with_program hdiutil '/usr/bin/hdiutil "$@" || exit; [ "$1" != create ] || { for file; do :; done; /usr/bin/python3 -I '"$dir/lock.py"' "$file" '"$dir/locks"' > /dev/null 2>&1; }'
+PATH=$dir/wrong:$PATH "$image" "$dir/two.app" "$dir/locked.dmg" > "$dir/log" 2>&1 || { cat "$dir/log"; kill "$(cat "$dir/locks")"; fail "a disk image while the new file is locked"; }
+kill "$(cat "$dir/locks")" || fail "the lock was gone before the disk image was finished"
+ok "a lock that stays on the new file does not matter"
 with_program hdiutil '[ "$1" != detach ] || exit 1; exec /usr/bin/hdiutil "$@"'
 PATH=$dir/wrong:$PATH stops "could not be closed" "an image that cannot be closed is not finished" "$image" "$dir/two.app" "$dir/refused.dmg"
 for open in "$dir"/tmp/proofly-image.*/open; do hdiutil detach -quiet -force "$open"; rm -rf "$(dirname "$open")"; done

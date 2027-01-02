@@ -49,7 +49,8 @@ trap 'exit 1' INT TERM HUP QUIT
 mkdir "$dir/files" "$dir/open"
 cp -R "$app" "$dir/files/Proofly.app"
 ln -s /Applications "$dir/files/Applications"
-patiently hdiutil create -ov -volname Proofly -srcfolder "$dir/files" -fs APFS -format UDZO "$image" || fail "The disk image could not be made."
+patiently hdiutil create -ov -volname Proofly -srcfolder "$dir/files" -fs APFS -format UDZO "$dir/new.dmg" || fail "The disk image could not be made."
+cat "$dir/new.dmg" > "$image"  # A helper of hdiutil can keep the new file locked for writing, and then nobody can open it. A copy has no lock.
 
 # Look at what people will get. Opening it also compares the checksums.
 patiently hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$dir/open" "$image" || fail "The disk image could not be opened."
