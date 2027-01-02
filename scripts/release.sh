@@ -151,13 +151,17 @@ can_upload() {
 
 files_in_commit() { git -c core.quotePath=false ls-tree -r "$COMMIT"; }
 files_on_disk() {  # in the same form. Reads every file again, and does not ask Git which ones changed or are ignored.
-    find . -path ./.git -prune -o ! -type d -print | sed 's|^\./||' | while IFS= read -r file; do
-        if [ -L "$file" ]; then mode=120000 hash=$(readlink -n "$file" | git hash-object --stdin)
-        else
-            mode=100644
-            [ ! -x "$file" ] || mode=100755
-            hash=$(git hash-object --no-filters -- "$file") || hash=unreadable
-        fi
+    local files hashes
+    find . -path ./.git -prune -o -type l -print | sed 's|^\./||' | while IFS= read -r file; do
+        printf '120000 blob %s\t%s\n' "$(readlink -n "$file" | git hash-object --stdin)" "$file"
+    done
+    files=$(find . -path ./.git -prune -o ! -type d ! -type l -print | sed 's|^\./||')
+    # All at once, because one call for each file takes long. That gives nothing if one of them cannot be read.
+    hashes=$(printf '%s\n' "$files" | git hash-object --no-filters --stdin-paths 2> /dev/null) ||
+        hashes=$(printf '%s\n' "$files" | while IFS= read -r file; do git hash-object --no-filters -- "$file" || echo unreadable; done)
+    paste <(printf '%s\n' "$hashes") <(printf '%s\n' "$files") | while IFS=$'\t' read -r hash file; do
+        mode=100644
+        [ ! -x "$file" ] || mode=100755
         printf '%s blob %s\t%s\n' "$mode" "$hash" "$file"
     done
 }

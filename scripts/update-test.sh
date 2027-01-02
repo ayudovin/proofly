@@ -15,7 +15,7 @@ PARTS=${PARTS:-place libraries consent focus refuse paused key model}
 # Not in a folder for temporary files, where Proofly warns at each launch.
 dir=$(mktemp -d ~/Library/Caches/proofly-update-test.XXXXXX)
 temporary=$(mktemp -d)
-trap 'rm -rf "$dir" "$temporary"' EXIT  # until there is more to clean up
+trap 'kill $(jobs -p) 2>/dev/null || true; wait; rm -rf "$dir" "$temporary"' EXIT  # until there is more to clean up
 trap 'exit 1' INT TERM HUP
 dir=$(cd "$dir" && pwd -P)
 work=${WORK:-$dir/work}
@@ -86,6 +86,34 @@ if [ ! -f "$work/id" ]; then
         grep -qF -- "$wanted" "$dir/build.log" || { cat "$dir/build.log"; fail "another message for $what"; }
         [ ! -e "${!#}/appcast.xml" ] || fail "a feed for $what was left"
     }
+    # C changes the update key, and D is the release after it. Both are B with other settings, signed again. Made while the feeds are checked, to save time.
+    printf '%s\n' "$password" "$password" | "$keys" create-update-key "$work/new-update" > /dev/null
+    public_key() { sed -n 's/^Public update key: *//p' "$work/$1/public.txt"; }
+    new_version() {  # name, version, build number, old public update key if this changes the key. Stops at the first failure.
+        local copy=$work/repo-$1 app=$work/$1/Proofly.app result=$work/feed-$1
+        mkdir "$work/$1" "$result"
+        printf 'VERSION=%s\nBUILD=%s\n' "$2" "$3" > "$copy/version.env"
+        sed -i '' "s|^UPDATE_PUBLIC_KEY=.*|UPDATE_PUBLIC_KEY=$(public_key new-update)|; s|^UPDATE_KEY_CHANGE_FROM=.*|UPDATE_KEY_CHANGE_FROM=$4|" "$copy/update.env"
+        cp -R "$work/B/Proofly.app" "$app"
+        plutil -replace CFBundleShortVersionString -string "$2" "$app/Contents/Info.plist"
+        plutil -replace CFBundleVersion -string "$3" "$app/Contents/Info.plist"
+        plutil -replace SUPublicEDKey -string "$(public_key new-update)" "$app/Contents/Info.plist"
+        ( . scripts/private-keychain-home.sh; trap remove_private_home EXIT; make_private_home "$RELEASE_KEYCHAIN"
+            HOME=$PRIVATE_HOME codesign --force --sign "$certificate" --preserve-metadata=entitlements,requirements,flags,runtime "$app" )
+        "$copy/scripts/make-disk-image.sh" --test-feed "$feed" "$app" "$result/Proofly.dmg"
+        new_feed() { printf '%s\n' "$password" | "$copy/scripts/make-feed.sh" --test-feed "$feed" ${2:+"$2"} "$result" "http://127.0.0.1:$port" "$work/$1/proofly-update-key.backup"; }
+        if [ -z "$4" ]; then new_feed new-update; return; fi
+        if new_feed new-update --change-update-key > "$dir/wrong-key.log" 2>&1; then echo "a change of the update key was signed with the new key"; exit 1; fi
+        cat "$dir/wrong-key.log"
+        grep -q "not the backup of the key that installed copies expect" "$dir/wrong-key.log" && [ ! -e "$result/appcast.xml" ] || { echo "another message for the wrong backup"; exit 1; }
+        new_feed update --change-update-key
+    }
+    for name in C D; do  # the checks of the feeds change the files in the first one
+        mkdir "$work/repo-$name"
+        cp -R "$work/repo/scripts" "$work/repo/Sources" "$work/repo/"Package.* "$work/repo/"*.env "$work/repo-$name/"
+    done
+    new_version C 0.93 93 "$(public_key update)" > "$dir/C.log" 2>&1 & jobs=$!
+    new_version D 0.94 94 "" > "$dir/D.log" 2>&1 & jobs="$jobs $!"
     no_feed "a test build at the real address" "is a test build" "$work/feed"
     no_feed "a test build with another address" "is not a test build for" --test-feed https://example.com/appcast.xml "$work/feed"
     sed -i '' "s/=.*/=0123456789012345678901234567890123456789/" "$work/repo/release-certificate.env"
@@ -107,33 +135,9 @@ if [ ! -f "$work/id" ]; then
     sed "s/>$id</>$id-other</" "$work/feed/appcast.xml" | unsigned > "$work/feed/other.xml"
     printf '%s\n' "$password" | "$keys" update-key "$work/update/proofly-update-key.backup" |
         "$(ls -d "$work"/tools/artifacts/*/Sparkle/bin)/sign_update" --ed-key-file - "$work/feed/other.xml" > /dev/null
-    # C changes the update key, and D is the release after it. Both are B with other settings, signed again.
-    printf '%s\n' "$password" "$password" | "$keys" create-update-key "$work/new-update" > /dev/null
-    public_key() { sed -n 's/^Public update key: *//p' "$work/$1/public.txt"; }
-    for version in "0.93 93 C $(public_key update)" "0.94 94 D "; do
-        read -r number build name old <<< "$version"
-        printf 'VERSION=%s\nBUILD=%s\n' "$number" "$build" > "$work/repo/version.env"
-        sed -i '' "s|^UPDATE_PUBLIC_KEY=.*|UPDATE_PUBLIC_KEY=$(public_key new-update)|; s|^UPDATE_KEY_CHANGE_FROM=.*|UPDATE_KEY_CHANGE_FROM=$old|" "$work/repo/update.env"
-        mkdir "$work/$name" "$work/feed-$name"
-        cp -R "$work/B/Proofly.app" "$work/$name/"
-        plutil -replace CFBundleShortVersionString -string "$number" "$work/$name/Proofly.app/Contents/Info.plist"
-        plutil -replace CFBundleVersion -string "$build" "$work/$name/Proofly.app/Contents/Info.plist"
-        plutil -replace SUPublicEDKey -string "$(public_key new-update)" "$work/$name/Proofly.app/Contents/Info.plist"
-        ( . scripts/private-keychain-home.sh; trap remove_private_home EXIT; make_private_home "$RELEASE_KEYCHAIN"
-            HOME=$PRIVATE_HOME codesign --force --sign "$certificate" --preserve-metadata=entitlements,requirements,flags,runtime "$work/$name/Proofly.app" 2>/dev/null )
-        "$work/repo/scripts/make-disk-image.sh" --test-feed "$feed" "$work/$name/Proofly.app" "$work/feed-$name/Proofly.dmg" > "$dir/build.log" 2>&1 || { cat "$dir/build.log"; fail "making the disk image of $name"; }
-    done
-    sed -i '' "s|^UPDATE_KEY_CHANGE_FROM=.*|UPDATE_KEY_CHANGE_FROM=$(public_key update)|" "$work/repo/update.env"
-    printf 'VERSION=0.93\nBUILD=93\n' > "$work/repo/version.env"
-    new_feed() { printf '%s\n' "$password" | "$work/repo/scripts/make-feed.sh" --test-feed "$feed" "$@" > "$dir/build.log" 2>&1; }
-    if new_feed --change-update-key "$work/feed-C" "http://127.0.0.1:$port" "$work/new-update/proofly-update-key.backup"; then fail "a change of the update key signed with the new key"; fi
-    grep -q "not the backup of the key that installed copies expect" "$dir/build.log" && [ ! -e "$work/feed-C/appcast.xml" ] || { cat "$dir/build.log"; fail "another message for the wrong backup"; }
-    new_feed --change-update-key "$work/feed-C" "http://127.0.0.1:$port" "$work/update/proofly-update-key.backup" || { cat "$dir/build.log"; fail "the feed of C"; }
-    sed -i '' "s|^UPDATE_KEY_CHANGE_FROM=.*|UPDATE_KEY_CHANGE_FROM=|" "$work/repo/update.env"
-    printf 'VERSION=0.94\nBUILD=94\n' > "$work/repo/version.env"
-    new_feed "$work/feed-D" "http://127.0.0.1:$port" "$work/new-update/proofly-update-key.backup" || { cat "$dir/build.log"; fail "the feed of D"; }
+    for job in $jobs; do wait "$job" || { cat "$dir/C.log" "$dir/D.log"; fail "making the versions with a new update key"; }; done
     ok "the release that changes the update key needs the backup of the old one"
-    rm -rf "$work/new-update" "$work/C" "$work/D"
+    rm -rf "$work/new-update" "$work/C" "$work/D" "$work/repo-C" "$work/repo-D"
     rm -rf "$work/tools" "$work/keys" "$work/update" "$work/release.keychain-db"  # nothing needs them any more
     echo "$id $port" > "$work/id"
     ok "built versions A and B, signed with throwaway keys"
