@@ -10,16 +10,19 @@ set -euo pipefail
 export LC_ALL=C  # the order of files depends on the language otherwise
 cd "$(dirname "$0")/.."
 if [ -z "${SHARED-}" ]; then
-    SHARED=$(cd "$(mktemp -d)" && pwd -P)  # what was built once, and the output of each part
+    SHARED=$(cd "$(mktemp -d)" && pwd -P)  # what was built once
     export SHARED NEW_CACHES="$SHARED/new-caches"
     trap 'kill $(jobs -p) 2>/dev/null || true; wait; rm -rf "$SHARED"' EXIT
     trap 'exit 1' INT TERM
     [ $# -gt 0 ] || set -- checks dry-run release interrupt key files continue upload
-    for part in "$@"; do "$0" "$part" > "$SHARED/$part.log" 2>&1 & done
+    # Fills the shared caches once, so that the parts do not all do it at the same time
+    . scripts/new-caches.sh
+    use_new_caches "$SHARED/new-caches"
+    openssl rand -base64 32 | /usr/bin/swift scripts/public-update-key.swift > /dev/null
+    for part in "$@"; do ( "$0" "$part" 2>&1 | while IFS= read -r line; do printf '%-9s %4s s  %s\n' "$part" "$SECONDS" "$line"; done ) & done
     failed= number=1
     for job in $(jobs -p); do
         wait "$job" || failed+=" ${!number}"
-        echo "--- ${!number}, $(cat "$SHARED/${!number}.seconds" 2>/dev/null || echo stopped)"; cat "$SHARED/${!number}.log"
         number=$((number + 1))
     done
     [ -z "$failed" ] || { echo "FAIL in:$failed"; exit 1; }
@@ -372,4 +375,4 @@ stops "Proofly.dmg in the draft v0.4 is not the file on this Mac" "a file that c
 fi
 [ "$before" = "$(keychain_settings || true)" ] || fail "the keychain settings changed"
 ok "the default keychain and the search list are unchanged"
-echo "$SECONDS seconds" > "$SHARED/$part.seconds"
+echo "finished"
