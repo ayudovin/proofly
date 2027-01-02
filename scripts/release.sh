@@ -17,7 +17,7 @@ umask 077
 REPOSITORY=ayudovin/proofly
 ADDRESS=https://github.com/$REPOSITORY
 fail() { echo "$1" >&2; exit 1; }
-usage() { sed -n '4,8s/^# *//p' "$0" >&2; exit 1; }
+usage() { /usr/bin/sed -n '4,8s/^# *//p' "$0" >&2; exit 1; }
 
 # A small fixed environment, as in build.sh. gh is the only program from elsewhere.
 change=
@@ -34,7 +34,7 @@ if [ "${1-}" != --fixed-environment ]; then
         GH="$(command -v gh || true)" GH_PROMPT_DISABLED=1 GH_NO_UPDATE_NOTIFIER=1 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_SYSTEM=/dev/null GIT_CONFIG_GLOBAL=/dev/null \
         GIT_ATTR_NOSYSTEM=1 XDG_CONFIG_HOME=/dev/null GH_CONFIG_DIR="${GH_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/gh}" \
         GIT_NO_REPLACE_OBJECTS=1 GIT_TERMINAL_PROMPT=0 CHANGE_UPDATE_KEY="$change" \
-        /bin/bash "$(cd "$(dirname "$0")" && pwd -P)/release.sh" --fixed-environment "${files[@]}"
+        /bin/bash "$(cd "$(/usr/bin/dirname "$0")" && pwd -P)/release.sh" --fixed-environment "${files[@]}"
 fi
 shift
 unset PASSWORD

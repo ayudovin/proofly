@@ -31,7 +31,7 @@ git init -q "$repo"
 git -C "$repo" config maintenance.auto false  # it would still write in the background when the folder is removed
 # For the scripts that handle keys by themselves, these programs must not be used.
 mkdir "$dir/unwanted"
-for name in openssl swift sed tr grep security mktemp codesign plutil hdiutil shasum find cat stty; do printf '#!/bin/sh\necho "used the wrong %s" >&2\nexit 1\n' "$name" > "$dir/unwanted/$name"; done
+for name in dirname env openssl swift sed tr grep security mktemp codesign plutil hdiutil shasum find cat stty; do printf '#!/bin/sh\necho "used the wrong %s" >&2\nexit 1\n' "$name" > "$dir/unwanted/$name"; done
 chmod +x "$dir/unwanted/"*
 git -C "$repo" remote add origin "$dir/origin"
 
@@ -80,6 +80,12 @@ stops "different" "two different passwords are refused" "$keys" create-update-ke
 ok "the backup of the update key can be tested without showing the key"
 output=$(PATH=$dir/unwanted:$PATH "$keys" create-certificate "$dir/with-path" < <(printf '%s\n' "$password" "$password") 2>&1) || fail "creating a key uses programs from another folder: $output"
 ok "keys are handled only with the programs of macOS"
+for try in "--unknown|release.sh <certificate backup>" "--dry-run --change-update-key|release.sh <certificate backup>" "one two|Run this yourself in Terminal"; do
+    # shellcheck disable=SC2086
+    output=$(PATH=$dir/unwanted:$PATH scripts/release.sh ${try%%|*} 2>&1 < /dev/null) && fail "release.sh ${try%%|*} went on"
+    case "$output" in *"used the wrong"*) fail "release.sh uses programs from another folder: $output" ;; *"${try#*|}"*) ;; *) fail "release.sh ${try%%|*}: $output" ;; esac
+done
+ok "a release starts only with the programs of macOS"
 # Ctrl-\ while the keychain is being filled
 if PASSWORD=$password scripts/release-test/terminal.exp "$keys" restore "$backup" "$dir/stopped.keychain-db" -- "Password of the certificate backup" "$password" "" "WAIT $dir/stopped.keychain-db" "" 'CTRL-\' > "$dir/log" 2>&1; then fail "restoring goes on after Ctrl-\\"; fi
 grep -q "Stopped" "$dir/log" && grep -q "Removed the unfinished keychain" "$dir/log" && [ ! -e "$dir/stopped.keychain-db" ] && [ -z "$(ls "$dir/tmp" | grep '^proofly' || true)" ] || { cat "$dir/log"; ls "$dir/tmp"; fail "Ctrl-\\ leaves a keychain, or says nothing"; }

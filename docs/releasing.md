@@ -24,7 +24,8 @@ Do this before you create keys, test a backup or make a release. It takes about 
 
    You should see only `Nothing found`. Anything else is a program that still runs: quit it, or stop it with `kill` and the number in front
    of it, and check again. Proofly itself may keep running.
-3. **Download Proofly into a new folder.** If `~/proofly-release` is still there from an earlier time, move it to the Trash first.
+3. **Download Proofly into a new folder.** If `~/proofly-release` or `~/proofly-release-files` is still there from an
+   earlier time, move them to the Trash first.
 
    ```sh
    GIT_CONFIG_GLOBAL=/dev/null /usr/bin/git clone https://github.com/ayudovin/proofly ~/proofly-release
@@ -89,7 +90,8 @@ You need two drives. This page calls the first one `Keys`. [Start clean](#start-
    ./scripts/release-keys.sh update-key /Volumes/Keys/proofly-update-key/proofly-update-key.backup | /usr/bin/swift scripts/public-update-key.swift
    ```
 
-   After up to half a minute it shows one line. It must be the same as the public update key in step 2. Test the copies on the second drive in the same way.
+   After up to half a minute it shows one line. It must be the same as the public update key in step 2. Test the copies on the second drive in the
+   same way. That drive has another name: in the commands of steps 4 and 5, put its name in place of `Keys`.
 6. **Copy the two public lines** from steps 1 and 2 into a note. They are not secret, and they are also in the file `public.txt` of each folder.
 7. **Eject both drives.** Bots may run again from here.
 8. **Put the public values into the project,** in your usual copy of it, and merge that into `main`:
@@ -164,7 +166,18 @@ steps are the same there.
 
     You should see `ok    v0.4 is published`, and the two checksums from your note once more. If it stops right after publishing, wait a few minutes and
     run it again. If it still stops, see [A bad release is public](#a-bad-release-is-public).
-12. **Clean up.** Move `~/proofly-release` and `~/proofly-release-files` to the Trash. Bots may run again.
+12. **Keep the folders** `~/proofly-release` and `~/proofly-release-files` until the next release. Bots may run again.
+13. **Check again now and then,** for example once a week, because parts of a release can still be changed:
+
+    ```sh
+    cd ~/proofly-release
+    ```
+
+    ```sh
+    ./scripts/release.sh --check-published
+    ```
+
+    Compare the two checksums with your note, as in step 11. If it stops, look at the release on GitHub: somebody may have changed it.
 
 After the first release, replace "There is no ready-made download yet" in the README with the link, and add the pictures from the First launch test.
 
@@ -172,7 +185,7 @@ The command writes this into the release notes: "Proofly was tested only on macO
 correctly there." Keep that sentence.
 
 **What stays open after publishing:** GitHub locks only the files and the tag. The title, the text and the mark "latest" can still be changed, and
-"latest" decides which update installed copies get. Step 11 checks all of them, and works again at any time from a folder with the files.
+"latest" decides which update installed copies get. Steps 11 and 13 check all of them.
 
 ### Try it without the real keys
 
@@ -190,6 +203,7 @@ other copy of Proofly accepts its files.
 
 It says what is wrong. Nothing is public before you publish it yourself.
 
+- **It seems stuck, or it was suspended:** close the Terminal window. Then open a new one and go on with the point below that fits.
 - **It stopped before "The finished files are kept":** solve what it says and run the command again.
 - **It has finished files,** or you stopped at the question, or the upload failed: [Start clean](#start-clean) with steps 1 and 2 only, and keep the
   folder that you have. Then:
@@ -226,6 +240,8 @@ Its files cannot be changed or replaced, not even by you, and installed copies n
    as a normal update, if they still start.
 
 ### Change the update key
+
+**Do not use this yet, and ask for help first:** the command does not check yet that you have the private part of the new key.
 
 Installed copies accept only updates that are signed with the key they know. So one release, **the change**, is signed with the old key and
 brings the new one. Every later release is signed with the new key. You need the backup of the old key and its password.
