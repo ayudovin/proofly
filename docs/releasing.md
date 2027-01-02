@@ -86,7 +86,7 @@ You need two drives. This page calls the first one `Keys`. [Start clean](#start-
 5. **Test the backup of the update key.** This shows only the public key, never the private one:
 
    ```sh
-   ./scripts/release-keys.sh update-key /Volumes/Keys/proofly-update-key/proofly-update-key.backup | swift scripts/public-update-key.swift
+   ./scripts/release-keys.sh update-key /Volumes/Keys/proofly-update-key/proofly-update-key.backup | /usr/bin/swift scripts/public-update-key.swift
    ```
 
    After up to half a minute it shows one line. It must be the same as the public update key in step 2. Test the copies on the second drive in the same way.

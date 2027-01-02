@@ -72,7 +72,7 @@ open_update_key() {  # sets UPDATE_KEY and PUBLIC_UPDATE_KEY
     UPDATE_KEY=$(printf '%s\n' "$text" | sed -n 's/^UPDATE_KEY=//p')
     [ -n "$UPDATE_KEY" ] || fail "Wrong password, or this is not a backup of the update key."
     # Swift gets empty caches. Filling them takes a while, if no other script did it.
-    [ -n "${NEW_CACHES-}" ] || [ ! -t 0 ] || echo "Reading the key. This can take half a minute." >&2
+    [ -n "${NEW_CACHES-}" ] || [ ! -t 0 ] || [ -d "$temp/new-caches" ] || echo "Reading the key. This can take half a minute." >&2
     use_new_caches "$temp/new-caches"
     PUBLIC_UPDATE_KEY=$(printf '%s\n' "$UPDATE_KEY" | /usr/bin/swift "$here/public-update-key.swift") || fail "The update key in the backup is damaged."
 }
