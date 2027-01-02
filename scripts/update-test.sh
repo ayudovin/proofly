@@ -6,21 +6,23 @@
 # Makes its own keys, server, settings and bundle ID, and installs only in its own temporary folder. No key is left behind.
 # It cannot find, quit or replace another copy of Proofly, because Sparkle looks for the bundle ID and the path of the copy it runs in.
 # Its windows take the focus. Set IDLE_SECONDS=120 to wait until nobody has used the Mac for that long, and to stop when someone does.
-# Set WORK to a new folder to keep the two versions there, and PARTS to run only some of: place libraries consent focus refuse paused model.
+# Set WORK to a new folder to keep the two versions there, and PARTS to run only some of: place libraries consent focus refuse paused key model.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 model=${1-}
 [ -z "$model" ] || [ -f "$model" ] || { echo "There is no model at $model." >&2; exit 1; }
-PARTS=${PARTS:-place libraries consent focus refuse paused model}
+PARTS=${PARTS:-place libraries consent focus refuse paused key model}
 # Not in a folder for temporary files, where Proofly warns at each launch.
 dir=$(mktemp -d ~/Library/Caches/proofly-update-test.XXXXXX)
 temporary=$(mktemp -d)
-trap 'rm -rf "$dir" "$temporary"' EXIT  # until there is more to clean up
+trap 'kill $(jobs -p) 2>/dev/null || true; wait; rm -rf "$dir" "$temporary"' EXIT  # until there is more to clean up
 trap 'exit 1' INT TERM HUP
 dir=$(cd "$dir" && pwd -P)
 work=${WORK:-$dir/work}
 fail() { echo "FAIL $1"; [ ! -f "$dir/app.log" ] || tail -15 "$dir/app.log"; exit 1; }
 ok() { echo "ok   $1"; }
+. scripts/patiently.sh
+unsigned() { sed -e '/<!-- sparkle-signatures:/{' -e 's/<!-- .*//' -e q -e '}'; }  # a feed without the signature. It starts right after the last tag.
 
 # --- The two versions, their keys and the feed
 
@@ -44,7 +46,8 @@ if [ ! -f "$work/id" ]; then
     change "$work/repo/build.sh" "s/io\.github\.ayudovin\.proofly/$id/" "<string>$id</string>"
     change "$work/repo/scripts/make-feed.sh" "s/io\.github\.ayudovin\.proofly/$id/g" "bundleIdentifier>$id<"
     change "$work/repo/scripts/check-app.sh" "s/io\.github\.ayudovin\.proofly/$id/g" "identifier \\\"$id"
-    if grep -q 'io\.github\.ayudovin\.proofly' "$work/repo/build.sh" "$work/repo/scripts/make-feed.sh" "$work/repo/scripts/make-disk-image.sh" "$work/repo/scripts/check-app.sh"; then fail "the real bundle ID is still there"; fi
+    change "$work/repo/scripts/check-feed.swift" "s/io\.github\.ayudovin\.proofly/$id/g" "\"$id\""
+    if grep -q 'io\.github\.ayudovin\.proofly' "$work/repo/build.sh" "$work/repo/scripts/make-feed.sh" "$work/repo/scripts/make-disk-image.sh" "$work/repo/scripts/check-app.sh" "$work/repo/scripts/check-feed.swift"; then fail "the real bundle ID is still there"; fi
     change "$code/ProoflyCore/OldSettings.swift" "s/\"local\.proofly\.app\"/\"$id-old\"/" "bundleID = \"$id-old\""
     change "$code/ProoflyCore/ModelDownload.swift" "s|https://huggingface[^\"]*|http://127.0.0.1:$port/model.bin|" "$port/model.bin"
     change "$code/ProoflyCore/ModelDownload.swift" "s/size: 2_740_937_888/size: 40_000_000/" "40_000_000"
@@ -84,6 +87,37 @@ if [ ! -f "$work/id" ]; then
         grep -qF -- "$wanted" "$dir/build.log" || { cat "$dir/build.log"; fail "another message for $what"; }
         [ ! -e "${!#}/appcast.xml" ] || fail "a feed for $what was left"
     }
+    # C changes the update key, and D is the release after it. Both are B with other settings, signed again. Made while the feeds are checked, to save time.
+    printf '%s\n' "$password" "$password" | "$keys" create-update-key "$work/new-update" > /dev/null
+    public_key() { sed -n 's/^Public update key: *//p' "$work/$1/public.txt"; }
+    new_version() {  # name, version, build number, old public update key if this changes the key. Stops at the first failure.
+        local copy=$work/repo-$1 app=$work/$1/Proofly.app result=$work/feed-$1
+        mkdir "$work/$1" "$result"
+        printf 'VERSION=%s\nBUILD=%s\n' "$2" "$3" > "$copy/version.env"
+        sed -i '' "s|^UPDATE_PUBLIC_KEY=.*|UPDATE_PUBLIC_KEY=$(public_key new-update)|; s|^UPDATE_KEY_CHANGE_FROM=.*|UPDATE_KEY_CHANGE_FROM=$4|" "$copy/update.env"
+        cp -R "$work/B/Proofly.app" "$app"
+        plutil -replace CFBundleShortVersionString -string "$2" "$app/Contents/Info.plist"
+        plutil -replace CFBundleVersion -string "$3" "$app/Contents/Info.plist"
+        plutil -replace SUPublicEDKey -string "$(public_key new-update)" "$app/Contents/Info.plist"
+        ( . scripts/private-keychain-home.sh; trap remove_private_home EXIT; make_private_home "$RELEASE_KEYCHAIN"
+            HOME=$PRIVATE_HOME codesign --force --sign "$certificate" --preserve-metadata=entitlements,requirements,flags,runtime "$app" )
+        "$copy/scripts/make-disk-image.sh" --test-feed "$feed" "$app" "$result/Proofly.dmg"
+        new_feed() { printf '%s\n' "$password" | "$copy/scripts/make-feed.sh" --test-feed "$feed" ${2:+"$2"} "$result" "http://127.0.0.1:$port" "$work/$1/proofly-update-key.backup"; }
+        if [ -z "$4" ]; then new_feed new-update; return; fi
+        if new_feed new-update --change-update-key > "$dir/wrong-key.log" 2>&1; then echo "a change of the update key was signed with the new key"; exit 1; fi
+        cat "$dir/wrong-key.log"
+        grep -q "not the backup of the key that installed copies expect" "$dir/wrong-key.log" && [ ! -e "$result/appcast.xml" ] || { echo "another message for the wrong backup"; exit 1; }
+        new_feed update --change-update-key
+    }
+    # Before that, because two downloads into the same empty cache disturb each other
+    ( . scripts/new-caches.sh; use_new_caches "$NEW_CACHES"; swift package --scratch-path "$work/tools" resolve ) > "$dir/build.log" 2>&1 || { cat "$dir/build.log"; fail "getting Sparkle's tools"; }
+    compgen -G "$NEW_CACHES/Library/Caches/org.swift.swiftpm/artifacts/*" > /dev/null || fail "Sparkle's tools are not in the shared cache"
+    for name in C D; do  # the checks of the feeds change the files in the first one
+        mkdir "$work/repo-$name"
+        cp -R "$work/repo/scripts" "$work/repo/Sources" "$work/repo/"Package.* "$work/repo/"*.env "$work/repo-$name/"
+    done
+    new_version C 0.93 93 "$(public_key update)" > "$dir/C.log" 2>&1 & jobs=$!
+    new_version D 0.94 94 "" > "$dir/D.log" 2>&1 & jobs="$jobs $!"
     no_feed "a test build at the real address" "is a test build" "$work/feed"
     no_feed "a test build with another address" "is not a test build for" --test-feed https://example.com/appcast.xml "$work/feed"
     sed -i '' "s/=.*/=0123456789012345678901234567890123456789/" "$work/repo/release-certificate.env"
@@ -101,10 +135,12 @@ if [ ! -f "$work/id" ]; then
     make_feed --test-feed "$feed" "$work/feed" || { cat "$dir/build.log"; fail "making the feed"; }
     ok "a feed is made only for an app with the right ID, certificate, update key and feed address"
     # The same feed for another app, correctly signed.
-    swift package --scratch-path "$work/tools" resolve > "$dir/build.log" 2>&1 || { cat "$dir/build.log"; fail "getting Sparkle's tools"; }
-    sed "s/>$id</>$id-other</" "$work/feed/appcast.xml" | sed '/<!-- sparkle-signatures:/,$d' > "$work/feed/other.xml"
+    sed "s/>$id</>$id-other</" "$work/feed/appcast.xml" | unsigned > "$work/feed/other.xml"
     printf '%s\n' "$password" | "$keys" update-key "$work/update/proofly-update-key.backup" |
         "$(ls -d "$work"/tools/artifacts/*/Sparkle/bin)/sign_update" --ed-key-file - "$work/feed/other.xml" > /dev/null
+    for job in $jobs; do wait "$job" || { cat "$dir/C.log" "$dir/D.log"; fail "making the versions with a new update key"; }; done
+    ok "the release that changes the update key needs the backup of the old one"
+    rm -rf "$work/new-update" "$work/C" "$work/D" "$work/repo-C" "$work/repo-D"
     rm -rf "$work/tools" "$work/keys" "$work/update" "$work/release.keychain-db"  # nothing needs them any more
     echo "$id $port" > "$work/id"
     ok "built versions A and B, signed with throwaway keys"
@@ -183,6 +219,7 @@ focus() { grep -c took-focus "$dir/app.log" || true; }
 focused() { [ "$(focus)" -gt 0 ]; }
 starts() { grep -c " $1 start " "$dir/app.log" || true; }
 started() { [ "$(starts "$1")" -gt "$2" ]; }
+offer() { cp "$work/feed-$1/appcast.xml" "$work/feed-$1/Proofly.dmg" "$dir/www/"; }  # C or D
 set_feed() { cp "$work/feed/${1:-appcast.xml}" "$dir/www/appcast.xml"; cp "$work/www/Proofly.dmg" "$dir/www/"; }
 fresh() {  # a new copy of A, with new settings
     stop_app
@@ -207,12 +244,12 @@ arguments=
 version() { defaults read "$app/Contents/Info" CFBundleShortVersionString; }
 quit() { tell quit; until_true 10 gone || fail "the copy did not quit"; }
 gone() { [ -z "$(mine '')" ]; }
-installed() {  # version B after pressing Install Update
-    local before; before=$(starts 0.92)
+installed() {  # version B, or the given one, after pressing Install Update
+    local new=${1:-0.92} before; before=$(starts "$new")
     press "Install Update"
     press "Install and Relaunch" 40
-    until_true 40 started 0.92 "$before" || fail "version B did not start"
-    [ "$(version)" = 0.92 ] || fail "version B is not installed"
+    until_true 40 started "$new" "$before" || fail "version $new did not start"
+    [ "$(version)" = "$new" ] || fail "version $new is not installed"
     codesign --verify --deep --strict "$app" || fail "the installed update has no valid signature"
 }
 still_works() { tell menu; [ "$(version)" = 0.91 ] && codesign --verify --deep --strict "$app" || fail "version A changed after $1"; }
@@ -252,7 +289,7 @@ if part place; then
     mkdir -p "$dir/Disk" "$temporary/AppTranslocation/0/d"
     for place in "$dir/Disk" "$temporary/AppTranslocation/0/d" "$temporary"; do
         if [ "$place" = "$temporary" ]; then cp -R "$work/B/Proofly.app" "$place/"
-        else hdiutil attach -quiet -readonly -nobrowse -noautoopen -mountpoint "$place" "$work/www/Proofly.dmg"; disks+=("$place"); fi
+        else patiently hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$place" "$work/www/Proofly.dmg"; disks+=("$place"); fi
         app=$place/Proofly.app
         launch 0.92
         until_true 10 shows "Move Proofly to Applications" || fail "no warning in $place: $answer"
@@ -415,7 +452,7 @@ if part refuse; then
     quit; defaults write "$id" checkForUpdates -bool false; launch
     tell "choose Check for Updates…"
     refused "a changed feed after 60 days of failures" "feed is improperly signed"
-    sed '/<!-- sparkle-signatures:/,$d' "$work/feed/appcast.xml" > "$dir/www/appcast.xml"
+    unsigned < "$work/feed/appcast.xml" > "$dir/www/appcast.xml"
     tell "choose Check for Updates…"
     refused "a feed without a signature" "feed is improperly signed"
     set_feed other.xml
@@ -456,6 +493,21 @@ if part paused; then
     grep model.bin "$dir/requests" | tail -1 | grep -q "\"bytes=$before-\"" || fail "the download started over"
     cmp "$work/www/model.bin" "${part_file%.part}" || fail "the downloaded file is wrong"
     ok "a paused download continues after the update, from byte $before of 40000000"
+    quit
+fi
+
+# --- A new update key
+
+if part key; then
+    fresh
+    defaults write "$id" checkForUpdates -bool false  # or Sparkle asks at the second launch
+    launch
+    offer D; tell "choose Check for Updates…"
+    refused "a feed with the new update key, when the release that changes the key was skipped," "feed is improperly signed"
+    offer C; tell "choose Check for Updates…"; installed 0.93
+    ok "an older copy accepts the release that changes the update key"
+    offer D; tell "choose Check for Updates…"; installed 0.94
+    ok "and then the next one, which is signed with the new key"
     quit
 fi
 

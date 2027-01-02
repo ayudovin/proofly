@@ -1,7 +1,7 @@
 #!/usr/bin/expect -f
 # Runs a program in a terminal of its own, for release-test.sh: terminal.exp <program and arguments> -- [<text to wait for> <what to type>]...
-# Instead of text to type: CTRL-C, CTRL-Z, CLOSE (the window closes), KILL (kill -9), or RUN with a command. Prints what the terminal shows.
-set timeout 480
+# Instead of text to type: CTRL-C, CTRL-Z, CTRL-\\, CLOSE (the window closes), KILL (kill -9), WAIT with a file that must appear, or RUN with a command. Prints what the terminal shows.
+set timeout 300
 trap SIG_DFL {SIGINT SIGQUIT}  ;# a shell lets its background jobs ignore these, and the program would inherit that
 set split [lsearch -exact $argv --]
 set steps [lrange $argv [expr {$split + 1}] end]
@@ -18,8 +18,10 @@ foreach {wanted answer} $steps {
     } }
     switch -glob -- $answer {
         CTRL-C { pause 1000; send "\003" }
+        "CTRL-\\\\" { send "\034" }
         CTRL-Z { pause 1000; send "\032" }
         CLOSE { pause 1000; close; wait; exit 97 }
+        "WAIT *" { while {![file exists [string range $answer 5 end]]} { expect -timeout 0 "text that never comes"; after 5 } }
         "RUN *" { pause 1000; exec sh -c [string range $answer 4 end] }
         KILL { pause 1000; exec kill -9 [exp_pid] }
         default { pause 300; send -- "$answer\r" }

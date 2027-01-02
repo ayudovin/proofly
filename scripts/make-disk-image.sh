@@ -24,6 +24,7 @@ cd "$(dirname "$0")/.."
 . ./scripts/version.sh
 . ./scripts/update-settings.sh
 . ./scripts/check-app.sh
+. ./scripts/patiently.sh
 check_app "$app" "$test_feed"
 
 dir=$(mktemp -d "${TMPDIR:-/tmp}/proofly-image.XXXXXX")
@@ -43,15 +44,16 @@ close_image() {
     hdiutil detach -quiet -force "$dir/open"
 }
 trap clean EXIT
-trap 'exit 1' INT TERM HUP
+trap 'exit 1' INT TERM HUP QUIT
 
 mkdir "$dir/files" "$dir/open"
 cp -R "$app" "$dir/files/Proofly.app"
 ln -s /Applications "$dir/files/Applications"
-hdiutil create -quiet -volname Proofly -srcfolder "$dir/files" -fs APFS -format UDZO "$image"
+patiently hdiutil create -ov -volname Proofly -srcfolder "$dir/files" -fs APFS -format UDZO "$dir/new.dmg" || fail "The disk image could not be made."
+cat "$dir/new.dmg" > "$image"  # A helper of hdiutil can keep the new file locked for writing, and then nobody can open it. A copy has no lock.
 
 # Look at what people will get. Opening it also compares the checksums.
-hdiutil attach -quiet -readonly -nobrowse -noautoopen -mountpoint "$dir/open" "$image" < /dev/null
+patiently hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$dir/open" "$image" || fail "The disk image could not be opened."
 [ "$(ls -A "$dir/open" | tr '\n' ' ')" = "Applications Proofly.app " ] || fail "The disk image has other files: $(ls -A "$dir/open")"
 [ "$(readlink "$dir/open/Applications")" = /Applications ] || fail "The shortcut to Applications is wrong."
 check_app "$dir/open/Proofly.app" "$test_feed"

@@ -4,12 +4,13 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 dir=$(mktemp -d)
-trap 'for open in "$dir/open" "$dir"/tmp/proofly-image.*/open; do hdiutil detach -quiet -force "$open" 2>/dev/null || true; done; rm -rf "$dir"' EXIT
+trap 'for open in "$dir/open" "$dir"/tmp/proofly-image.*/open "$dir"/tmp/proofly-feed.*/mounts/one; do hdiutil detach -quiet -force "$open" 2>/dev/null || true; done; rm -rf "$dir"' EXIT
 mkdir "$dir/tmp"
 export TMPDIR=$dir/tmp  # shows what the scripts leave behind
 trap 'exit 1' INT TERM
 fail() { echo "FAIL $1"; exit 1; }
 ok() { echo "ok   $1"; }
+. scripts/patiently.sh
 export NEW_CACHES=$dir/new-caches  # one for all calls of the scripts below. A release does not take it.
 keychain_settings() { security default-keychain; security login-keychain; security list-keychains; security dump-trust-settings; security dump-trust-settings -d; } 2>&1
 before=$(keychain_settings || true)
@@ -28,6 +29,10 @@ for archive in .build/llama-*.tar.gz; do [ ! -f "$archive" ] || cp "$archive" "$
 git init -q --bare "$dir/origin"
 git init -q "$repo"
 git -C "$repo" config maintenance.auto false  # it would still write in the background when the folder is removed
+# For the scripts that handle keys by themselves, these programs must not be used.
+mkdir "$dir/unwanted"
+for name in dirname env openssl swift sed tr grep security mktemp codesign plutil hdiutil shasum find cat stty; do printf '#!/bin/sh\necho "used the wrong %s" >&2\nexit 1\n' "$name" > "$dir/unwanted/$name"; done
+chmod +x "$dir/unwanted/"*
 git -C "$repo" remote add origin "$dir/origin"
 
 stops() {  # text the output must have, name of the check, command. Standard input goes to the command.
@@ -69,6 +74,22 @@ stops "inside a Git repository" "an update key is not saved there through a link
 stops "at least 20" "short passwords are refused" "$keys" create-certificate "$dir/short" < <(printf 'short\nshort\n')
 stops "different" "two different passwords are refused" "$keys" create-update-key "$dir/typo" < <(printf '%s\n' "$password" "$password.")
 [ ! -e "$dir/short" ] && [ ! -e "$dir/typo" ] || fail "a refused password left files"
+
+# As the guide tests the backup of the update key. Shows only the public key.
+[ "$(printf '%s\n' "$update_password" | "$keys" update-key "$update_backup" | swift scripts/public-update-key.swift)" = "$(sed -n 's/^Public update key: *//p' "$dir/update/public.txt")" ] || fail "testing the backup of the update key"
+ok "the backup of the update key can be tested without showing the key"
+output=$(PATH=$dir/unwanted:$PATH "$keys" create-certificate "$dir/with-path" < <(printf '%s\n' "$password" "$password") 2>&1) || fail "creating a key uses programs from another folder: $output"
+ok "keys are handled only with the programs of macOS"
+for try in "--unknown|release.sh <certificate backup>" "--dry-run --change-update-key|release.sh <certificate backup>" "one two|Run this yourself in Terminal"; do
+    # shellcheck disable=SC2086
+    output=$(PATH=$dir/unwanted:$PATH scripts/release.sh ${try%%|*} 2>&1 < /dev/null) && fail "release.sh ${try%%|*} went on"
+    case "$output" in *"used the wrong"*) fail "release.sh uses programs from another folder: $output" ;; *"${try#*|}"*) ;; *) fail "release.sh ${try%%|*}: $output" ;; esac
+done
+ok "a release starts only with the programs of macOS"
+# Ctrl-\ while the keychain is being filled
+if PASSWORD=$password scripts/release-test/terminal.exp "$keys" restore "$backup" "$dir/stopped.keychain-db" -- "Password of the certificate backup" "$password" "" "WAIT $dir/stopped.keychain-db" "" 'CTRL-\' > "$dir/log" 2>&1; then fail "restoring goes on after Ctrl-\\"; fi
+grep -q "Stopped" "$dir/log" && grep -q "Removed the unfinished keychain" "$dir/log" && [ ! -e "$dir/stopped.keychain-db" ] && [ -z "$(ls "$dir/tmp" | grep '^proofly' || true)" ] || { cat "$dir/log"; ls "$dir/tmp"; fail "Ctrl-\\ leaves a keychain, or says nothing"; }
+ok "Ctrl-\\ leaves no keychain, and says so"
 
 # Restoring, each key while the backup of the other is missing
 mv "$dir/update" "$dir/away"
@@ -232,7 +253,29 @@ mkdir "$dir/pack"
 cp -R "$dir/two.app" "$dir/pack/Proofly.app"
 rm "$dir/feed/two.zip"
 ditto -ck --keepParent "$dir/pack/Proofly.app" "$dir/feed/Proofly.zip"
-printf '%s\n' "$update_password" | "$repo/scripts/make-feed.sh" "$dir/feed" https://example.com "$update_backup" > "$dir/log" 2>&1 || { cat "$dir/log"; fail "making the feed of a release"; }
+change_to() { sed -i '' "s|^UPDATE_KEY_CHANGE_FROM=.*|UPDATE_KEY_CHANGE_FROM=$1|" "$repo/update.env"; }
+feed_stops() { stops "$1" "$2" "$repo/scripts/make-feed.sh" ${3:+"$3"} "$dir/feed" https://example.com "$update_backup" < <(printf '%s\n' "$update_password"); [ ! -e "$dir/feed/appcast.xml" ] || fail "$2: it left a feed"; }
+feed_stops "does not change the update key" "the option to change the update key is refused in an ordinary release" --change-update-key
+change_to "$(openssl rand -base64 32)"
+feed_stops "needs --change-update-key" "a feed of a release with a new update key needs the option"
+change_to "$public_key"
+feed_stops "must be empty, the word lost, or another" "the new update key must be another one" --change-update-key
+change_to ""
+# Something changes while the password is typed.
+after_prompt() { until compgen -G "$dir/tmp/proofly-keys.*" > /dev/null; do sleep 0.1; done; "$@"; printf '%s\n' "$update_password"; }
+# Xcode sometimes opens a disk image in the temporary folder, so the same is done here.
+mkdir "$dir/disk"; echo x > "$dir/disk/file"
+hdiutil create -quiet -srcfolder "$dir/disk" "$dir/disk.dmg"
+open_disk() { local place; place=$(ls -d "$dir"/tmp/proofly-feed.*)/mounts/one; mkdir -p "$place"; patiently hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$place" "$dir/disk.dmg"; }
+change_tool() { open_disk; echo x >> "$(ls -d "$dir"/tmp/proofly-feed.*/build/artifacts/*/Sparkle/bin)/BinaryDelta"; }
+stops "changed before they were used" "a tool that changed while the password is typed is not used" "$repo/scripts/make-feed.sh" "$dir/feed" https://example.com "$update_backup" < <(after_prompt change_tool)
+if compgen -G "$dir/tmp/proofly-feed.*" > /dev/null; then fail "a disk image in the temporary folder keeps it from being deleted"; fi
+ok "a disk image that was opened in the temporary folder is closed and deleted"
+cp "$dir/feed/Proofly.zip" "$dir/Proofly.zip"
+change_file() { echo x >> "$dir/feed/Proofly.zip"; }
+stops "changed before they were used" "nor is an update file signed that changed" "$repo/scripts/make-feed.sh" "$dir/feed" https://example.com "$update_backup" < <(after_prompt change_file)
+cp "$dir/Proofly.zip" "$dir/feed/Proofly.zip"
+printf '%s\n' "$update_password" | PATH=$dir/unwanted:$PATH "$repo/scripts/make-feed.sh" "$dir/feed" https://example.com "$update_backup" > "$dir/log" 2>&1 || { cat "$dir/log"; fail "making the feed of a release"; }
 ok "a release gets a signed feed"
 
 # The check in the README
@@ -283,6 +326,23 @@ PATH=$dir/wrong:$PATH stops "not signed as Proofly" "a change on the way into th
 with_program cp 'ln -s "$2" "$3"'
 PATH=$dir/wrong:$PATH stops "only a link" "so is a link in the image" "$image" "$dir/two.app" "$dir/refused.dmg"
 rm "$dir/wrong/cp"
+with_program hdiutil 'if [ "$1" = create ]; then echo "create failed - No space left on device" >&2; exit 1; fi; exec /usr/bin/hdiutil "$@"'
+PATH=$dir/wrong:$PATH stops "could not be made" "it says so if macOS cannot make the image" "$image" "$dir/two.app" "$dir/refused.dmg"
+with_program hdiutil 'if [ ! -e "$0.$1" ]; then touch "$0.$1"; echo "$1 failed - Resource temporarily unavailable" >&2; exit 1; fi; exec /usr/bin/hdiutil "$@"'
+PATH=$dir/wrong:$PATH "$image" "$dir/two.app" "$dir/second-try.dmg" > "$dir/log" 2>&1 || { cat "$dir/log"; fail "a disk image at the second try"; }
+ok "it tries again if macOS is busy"
+cat > "$dir/lock.py" <<'P'
+import fcntl, os, sys, time
+file = open(sys.argv[1], "r+b")
+fcntl.flock(file, fcntl.LOCK_EX)
+child = os.fork()
+if child: open(sys.argv[2], "w").write(str(child))
+else: time.sleep(60)
+P
+with_program hdiutil '/usr/bin/hdiutil "$@" || exit; [ "$1" != create ] || { for file; do :; done; /usr/bin/python3 -I '"$dir/lock.py"' "$file" '"$dir/locks"' > /dev/null 2>&1; }'
+PATH=$dir/wrong:$PATH "$image" "$dir/two.app" "$dir/locked.dmg" > "$dir/log" 2>&1 || { cat "$dir/log"; kill "$(cat "$dir/locks")"; fail "a disk image while the new file is locked"; }
+kill "$(cat "$dir/locks")" || fail "the lock was gone before the disk image was finished"
+ok "a lock that stays on the new file does not matter"
 with_program hdiutil '[ "$1" != detach ] || exit 1; exec /usr/bin/hdiutil "$@"'
 PATH=$dir/wrong:$PATH stops "could not be closed" "an image that cannot be closed is not finished" "$image" "$dir/two.app" "$dir/refused.dmg"
 for open in "$dir"/tmp/proofly-image.*/open; do hdiutil detach -quiet -force "$open"; rm -rf "$(dirname "$open")"; done
@@ -295,7 +355,7 @@ sum=$(shasum "$dir/Proofly.dmg")
 stops "already exists" "an existing disk image is not replaced" "$image" "$dir/two.app" "$dir/Proofly.dmg"
 [ "$sum" = "$(shasum "$dir/Proofly.dmg")" ] || fail "the disk image changed"
 mkdir "$dir/open"
-hdiutil attach -quiet -readonly -nobrowse -noautoopen -mountpoint "$dir/open" "$dir/Proofly.dmg"
+patiently hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$dir/open" "$dir/Proofly.dmg"
 contents=$(ls -A "$dir/open" | tr '\n' ' ') shortcut=$(readlink "$dir/open/Applications" || true)
 code_hash() { codesign -dvvv "$1" 2>&1 | sed -n 's/^CDHash=//p'; }
 same=; if codesign --verify --deep --strict -R="$(requirement "$dir/two.app")" "$dir/open/Proofly.app" && [ "$(code_hash "$dir/open/Proofly.app")" = "$(code_hash "$dir/two.app")" ]; then same=1; fi
@@ -303,6 +363,11 @@ hdiutil detach -quiet "$dir/open" || { sleep 2; hdiutil detach -quiet -force "$d
 [ "$contents" = "Applications Proofly.app " ] && [ "$shortcut" = /Applications ] || fail "the disk image has: $contents, and the shortcut leads to $shortcut"
 [ -n "$same" ] || fail "the app in the disk image is not the release"
 [ "$disks_before" = "$(hdiutil info | grep -c '^/dev/' || true)" ] || fail "a disk image is still open"
+mkdir "$dir/finished"
+cp "$dir/Proofly.dmg" "$dir/finished/"
+printf '%s\n' "$update_password" | "$repo/scripts/make-feed.sh" "$dir/finished" https://example.com "$update_backup" > "$dir/log" 2>&1 || { cat "$dir/log"; fail "the feed of the disk image"; }
+PATH=$dir/unwanted:$PATH "$repo/scripts/check-release-files.sh" "$dir/finished" https://example.com > "$dir/log" 2>&1 || { cat "$dir/log"; fail "checking the finished files"; }
+ok "finished files are checked only with the programs of macOS"
 ok "the disk image has only the release and the shortcut to Applications, and opens and closes"
 
 # Simulated systems. They only read the real settings.
@@ -316,8 +381,10 @@ use_path "$dir/ignores:"
 stops "does not use the private keychain list" "a release stops if macOS ignores the private home" release "$dir/two.keychain-db"
 is_locked "$dir/two.keychain-db" || fail "a failed release leaves the keychain unlocked"
 ok "the keychain is locked after a release, also a failed one"
-PATH=$dir/ignores:$PATH stops "does not use the private keychain list" "restoring stops too" "$keys" restore "$backup" "$dir/three.keychain-db" < <(printf '%s\n' "$password")
+sed "s|PATH=/usr/bin:|PATH=$dir/ignores:/usr/bin:|" scripts/release-keys.sh > "$keys"
+stops "does not use the private keychain list" "restoring stops too" "$keys" restore "$backup" "$dir/three.keychain-db" < <(printf '%s\n' "$password")
 [ ! -e "$dir/three.keychain-db" ] || fail "a stopped script left a keychain"
+cp scripts/release-keys.sh "$keys"
 # The damaged archive ends this release early. The changed settings must be reported all the same.
 echo x >> "$archive"
 use_path "$dir/changes:"
