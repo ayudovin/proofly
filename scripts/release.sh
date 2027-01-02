@@ -54,10 +54,11 @@ esac
 
 work=$(mktemp -d "${TMPDIR%/}/proofly-release-run.XXXXXX")
 export TMPDIR=$work/tmp  # so that nothing of the programs below stays behind either
+. ./scripts/new-caches.sh
 remove_run() {  # the folder of a run, with its keychain. Prints nothing: the Terminal may be gone.
     [ ! -e "$1/key/release.keychain-db" ] || security lock-keychain "$1/key/release.keychain-db" > /dev/null 2>&1 || true
     rm -rf "$1/key" 2> /dev/null || true
-    rm -rf "$1" 2> /dev/null || true
+    remove_with_caches "$1" 2> /dev/null || true
 }
 terminal=
 show_typing() { [ -z "$terminal" ] || stty "$terminal" 2> /dev/null || true; terminal=; }
@@ -66,7 +67,6 @@ trap 'exit 1' INT TERM HUP QUIT PIPE
 trap '' TSTP  # Ctrl-Z would leave the keychain open for as long as the command sleeps
 mkdir "$work/tmp" "$work/key" "$work/out"
 echo $$ > "$work/pid"
-. ./scripts/new-caches.sh
 use_new_caches "$work/new-caches"  # also for the scripts below, except build.sh, which makes its own
 # After kill -9, no trap runs. This waits outside of the group of programs that Ctrl-C reaches, and then stops and removes what is left.
 set -m

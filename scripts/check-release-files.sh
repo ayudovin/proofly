@@ -19,7 +19,7 @@ temp=$(mktemp -d "${TMPDIR:-/tmp}/proofly-check.XXXXXX")
 mkdir "$temp/image"
 . ./scripts/new-caches.sh
 use_new_caches "$temp/new-caches"
-trap 'hdiutil detach -quiet "$temp/image" 2>/dev/null || hdiutil detach -quiet -force "$temp/image" 2>/dev/null || true; rm -rf "$temp"' EXIT
+trap 'hdiutil detach -quiet "$temp/image" 2>/dev/null || hdiutil detach -quiet -force "$temp/image" 2>/dev/null || true; remove_with_caches "$temp"' EXIT
 trap 'exit 1' INT TERM HUP QUIT
 hdiutil attach -quiet -readonly -nobrowse -noautoopen -mountpoint "$temp/image" "$folder/Proofly.dmg" < /dev/null || fail "The disk image cannot be opened."
 app=$temp/image/Proofly.app

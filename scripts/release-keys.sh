@@ -27,7 +27,7 @@ temp=$(mktemp -d "${TMPDIR:-/tmp}/proofly-keys.XXXXXX")
 terminal=$(stty -g 2>/dev/null) || terminal=
 unfinished=
 clean() {
-    rm -rf "$temp"
+    remove_with_caches "$temp"
     [ -z "$unfinished" ] || { rm -f "$unfinished"; echo "Removed the unfinished keychain." >&2; }
     [ -z "$terminal" ] || stty "$terminal"  # Ctrl-C at the password prompt would leave typing invisible
     remove_private_home || exit 1

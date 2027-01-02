@@ -4,7 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 dir=$(mktemp -d)
-trap 'for open in "$dir/open" "$dir"/tmp/proofly-image.*/open; do hdiutil detach -quiet -force "$open" 2>/dev/null || true; done; rm -rf "$dir"' EXIT
+trap 'for open in "$dir/open" "$dir"/tmp/proofly-image.*/open "$dir"/tmp/proofly-feed.*/new-caches/Library/mounts/one; do hdiutil detach -quiet -force "$open" 2>/dev/null || true; done; rm -rf "$dir"' EXIT
 mkdir "$dir/tmp"
 export TMPDIR=$dir/tmp  # shows what the scripts leave behind
 trap 'exit 1' INT TERM
@@ -256,8 +256,14 @@ feed_stops "must be empty, the word lost, or another" "the new update key must b
 change_to ""
 # Something changes while the password is typed.
 after_prompt() { until compgen -G "$dir/tmp/proofly-keys.*" > /dev/null; do sleep 0.1; done; "$@"; printf '%s\n' "$update_password"; }
-change_tool() { echo x >> "$(ls -d "$dir"/tmp/proofly-feed.*/build/artifacts/*/Sparkle/bin)/BinaryDelta"; }
+# Xcode sometimes opens a disk image in the folder for caches, so the same is done here.
+mkdir "$dir/disk"; echo x > "$dir/disk/file"
+hdiutil create -quiet -srcfolder "$dir/disk" "$dir/disk.dmg"
+open_disk() { local place; place=$(ls -d "$dir"/tmp/proofly-feed.*/new-caches)/Library/mounts/one; mkdir -p "$place"; hdiutil attach -quiet -readonly -nobrowse -noautoopen -mountpoint "$place" "$dir/disk.dmg"; }
+change_tool() { open_disk; echo x >> "$(ls -d "$dir"/tmp/proofly-feed.*/build/artifacts/*/Sparkle/bin)/BinaryDelta"; }
 stops "changed before they were used" "a tool that changed while the password is typed is not used" "$repo/scripts/make-feed.sh" "$dir/feed" https://example.com "$update_backup" < <(after_prompt change_tool)
+if compgen -G "$dir/tmp/proofly-feed.*" > /dev/null; then fail "a disk image in the folder for caches keeps it from being deleted"; fi
+ok "a disk image that was opened in the folder for caches is closed and deleted"
 cp "$dir/feed/Proofly.zip" "$dir/Proofly.zip"
 change_file() { echo x >> "$dir/feed/Proofly.zip"; }
 stops "changed before they were used" "nor is an update file signed that changed" "$repo/scripts/make-feed.sh" "$dir/feed" https://example.com "$update_backup" < <(after_prompt change_file)

@@ -53,10 +53,10 @@ fi
 . ./scripts/version.sh
 
 if [ -n "$RELEASE" ]; then
-    SOURCE=$(mktemp -d "${TMPDIR:-/tmp}/proofly-release.XXXXXX")
-    trap 'rm -rf "$SOURCE"' EXIT  # replaced below
-    trap 'exit 1' INT TERM HUP QUIT
     . ./scripts/new-caches.sh
+    SOURCE=$(mktemp -d "${TMPDIR:-/tmp}/proofly-release.XXXXXX")
+    trap 'remove_with_caches "$SOURCE"' EXIT  # replaced below
+    trap 'exit 1' INT TERM HUP QUIT
     use_new_caches "$SOURCE/.new-caches"  # also for the first call of git
     ./scripts/check-build-number.sh
     COMMIT=$(git rev-parse HEAD)
@@ -102,7 +102,7 @@ if [ -n "$RELEASE" ]; then
         cd "$ROOT"
         failed=
         lock_keychain || failed=1
-        rm -rf "$SOURCE"
+        remove_with_caches "$SOURCE" || failed=1
         rm -rf "$ROOT/build/release.unfinished"
         remove_private_home || failed=1
         [ -z "$failed" ] || exit 1

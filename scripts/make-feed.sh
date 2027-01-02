@@ -34,7 +34,8 @@ else [ -z "$UPDATE_KEY_CHANGE" ] || fail "update.env changes the update key. Tha
 . ./scripts/check-app.sh
 
 temp=$(mktemp -d "${TMPDIR:-/tmp}/proofly-feed.XXXXXX")
-trap 'hdiutil detach -quiet "$temp/image" 2>/dev/null || true; rm -rf "$temp"' EXIT
+. ./scripts/new-caches.sh
+trap 'hdiutil detach -quiet "$temp/image" 2>/dev/null || true; remove_with_caches "$temp"' EXIT
 trap 'exit 1' INT TERM HUP QUIT
 [ "$(ls -A "$folder" | wc -l)" -eq 1 ] || fail "$folder must hold only the update file."
 file=$folder/$(ls -A "$folder")
@@ -51,7 +52,6 @@ oldest=$(setting "$app" LSMinimumSystemVersion)
 case "$file" in *.dmg) hdiutil detach -quiet "$temp/image" || fail "The disk image cannot be closed." ;; esac
 
 # Sparkle's tools get the private key, so they come from a new folder, checked against the checksum in Package.swift.
-. ./scripts/new-caches.sh
 use_new_caches "$temp/new-caches"
 swift package --scratch-path "$temp/build" resolve || fail "Sparkle's tools are not available."
 tools=$(ls -d "$temp"/build/artifacts/*/Sparkle/bin | head -1)
