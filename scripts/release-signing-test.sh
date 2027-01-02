@@ -27,6 +27,7 @@ for archive in .build/llama-*.tar.gz; do [ ! -f "$archive" ] || cp "$archive" "$
 # --release asks origin for earlier releases. Here there are none.
 git init -q --bare "$dir/origin"
 git init -q "$repo"
+git -C "$repo" config maintenance.auto false  # it would still write in the background when the folder is removed
 git -C "$repo" remote add origin "$dir/origin"
 
 stops() {  # text the output must have, name of the check, command. Standard input goes to the command.

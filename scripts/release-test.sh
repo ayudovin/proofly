@@ -89,6 +89,7 @@ printf '[url "%s"]\n\tinsteadOf = https://github.com/ayudovin/proofly\n' "$dir/o
 
 git init -q --bare "$dir/origin"
 git init -q "$repo"
+git -C "$repo" config maintenance.auto false  # it would still write in the background when the folder is removed
 git -C "$repo" remote add origin https://github.com/ayudovin/proofly
 commit() { git -C "$repo" add -A; git -C "$repo" -c user.name=test -c user.email=test@example.com -c commit.gpgsign=false commit -q --allow-empty -m "$1"; }
 commit "as it is"
