@@ -1,0 +1,70 @@
+#!/bin/bash
+# A local stand-in for gh and GitHub, for release-test.sh. Knows only what release.sh uses. Its state is in the folder github next to it:
+# main, ci.json, releases.json, immutable.json and the uploaded files. The tags are those of the bare repository origin.
+# A file down, fail-<name> or corrupt-<name> there makes it fail. It writes down every call that would change something.
+set -euo pipefail
+here=$(cd "$(dirname "$0")/.." && pwd -P)
+state=$here/github
+change() { local filter=$1; shift; /usr/bin/jq "$@" "$filter" "$state/releases.json" > "$state/new.json"; mv "$state/new.json" "$state/releases.json"; }
+next() { local number=1; [ ! -f "$state/number" ] || number=$(($(cat "$state/number") + 1)); echo $number > "$state/number"; echo $number; }
+[ ! -e "$state/down" ] || { echo "error connecting to api.github.com" >&2; exit 1; }
+
+if [ "$1 ${2-}" = "release upload" ]; then
+    [ $# = 6 ] && [ "$5 $6" = "--repo ayudovin/proofly" ] || { echo "unexpected: $*" >&2; exit 1; }
+    name=$(basename "$4")
+    echo "upload $name" >> "$state/changes"
+    /usr/bin/jq -e --arg tag "$3" --arg name "$name" '[.[] | select(.tag_name == $tag)] | length == 1 and (.[0].assets | all(.name != $name))' "$state/releases.json" > /dev/null ||
+        { echo "asset under the same name already exists" >&2; exit 1; }
+    number=$(next) result=uploaded
+    if [ -e "$state/fail-$name" ]; then result=starter; else cp "$4" "$state/asset-$number"; fi
+    [ ! -e "$state/corrupt-$name" ] || echo x >> "$state/asset-$number"
+    change 'map(if .tag_name == $tag then .assets += [{id: $id, name: $name, state: $state}] else . end)' --arg tag "$3" --arg name "$name" --arg state "$result" --argjson id "$number"
+    [ $result = uploaded ] || { echo "HTTP 502: Server Error" >&2; exit 1; }
+    exit
+fi
+
+[ "$1" = api ] || { echo "unexpected: $*" >&2; exit 1; }
+shift
+method=GET filter=. path= silent=
+ref= sha= tag_name= target_commitish= name= body= draft=
+while [ $# -gt 0 ]; do
+    case "$1" in
+        -H) shift ;;
+        --method) method=$2; shift ;;
+        --jq) filter=$2; shift ;;
+        --paginate) ;;
+        --silent) silent=1 ;;
+        -f|-F)
+            value=${2#*=}
+            case "$1 $value" in "-F @"*) value=$(cat "${value#@}") ;; esac
+            case "${2%%=*}" in ref|sha|tag_name|target_commitish|name|body|draft) printf -v "${2%%=*}" %s "$value" ;; *) echo "unexpected: $2" >&2; exit 1 ;; esac
+            shift ;;
+        -*) echo "unexpected: $1" >&2; exit 1 ;;
+        *) path=${1#repos/ayudovin/proofly} ;;
+    esac
+    shift
+done
+answer() { [ -n "$silent" ] || /usr/bin/jq -r "$filter"; }
+[ "$method" = GET ] || echo "$method $path" >> "$state/changes"
+number=${path##*/}
+case "$method $path" in
+    "GET ") echo '{"permissions":{"push":true}}' | answer ;;
+    "GET /git/ref/heads/main") echo "{\"object\":{\"sha\":\"$(cat "$state/main")\"}}" | answer ;;
+    "GET /actions/workflows/ci.yml/runs?head_sha="*) answer < "$state/ci.json" ;;
+    "GET /immutable-releases") [ -f "$state/immutable.json" ] || { echo "HTTP 404" >&2; exit 1; }; answer < "$state/immutable.json" ;;
+    "GET /git/matching-refs/tags/"*)
+        git -C "$here/origin" for-each-ref --format='{"ref":"%(refname)","object":{"sha":"%(objectname)"}}' "refs/tags/$number*" | /usr/bin/jq -s . | answer ;;
+    "POST /git/refs") git -C "$here/origin" update-ref "$ref" "$sha" "" ;;
+    "GET /releases?per_page=100") answer < "$state/releases.json" ;;
+    "POST /releases")
+        [ -n "$draft" ] || { echo "not a draft" >&2; exit 1; }
+        new=$(next)
+        change '. += [{id: $id, tag_name: $tag, target_commitish: $commit, name: $name, body: $body, draft: ($draft == "true"), assets: []}]' \
+            --argjson id "$new" --arg tag "$tag_name" --arg commit "$target_commitish" --arg name "$name" --arg body "$body" --arg draft "$draft"
+        echo "{\"id\":$new}" | answer ;;
+    "GET /releases/assets/"*) cat "$state/asset-$number" ;;
+    "DELETE /releases/assets/"*) change 'map(.assets |= map(select(.id != $id)))' --argjson id "$number" ;;
+    "GET /releases/"*/assets) number=${path%/assets}; /usr/bin/jq --argjson id "${number##*/}" '.[] | select(.id == $id) | .assets' "$state/releases.json" | answer ;;
+    "GET /releases/"*) /usr/bin/jq --argjson id "$number" '.[] | select(.id == $id)' "$state/releases.json" | answer ;;
+    *) echo "unexpected: $method $path" >&2; exit 1 ;;
+esac

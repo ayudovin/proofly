@@ -9,7 +9,7 @@ git init -q --bare "$dir/origin"
 git init -q "$dir/work"
 mkdir "$dir/work/scripts"
 cp build.sh "$dir/work/"
-cp scripts/check-build-number.sh scripts/version.sh "$dir/work/scripts/"
+cp scripts/check-build-number.sh scripts/version.sh scripts/new-caches.sh "$dir/work/scripts/"
 cd "$dir/work"
 git remote add origin "$dir/origin"
 
@@ -37,6 +37,8 @@ expect "Build 9 is not higher than 10" 0.11 9 "refuses a lower build number"
 expect "Version 0.10 is not higher than 0.10" 0.10 11 "refuses the same version"
 expect "Version 0.9.9 is not higher than 0.10" 0.9.9 11 "refuses a lower version"
 expect "Build 9 is not higher than 10" 0.11 9 "a release build stops" "./build.sh --release"
+expect "Version 0.10 is not higher" 0.10 11 "refuses a tag of this version" "./scripts/check-build-number.sh $(git rev-parse HEAD~1)"
+expect "OK: 0.10 (10) is higher than every release so far, up to 0.9 (9)" 0.10 10 "accepts it on the commit that is given" "./scripts/check-build-number.sh $(git rev-parse HEAD)"
 for bad in "" 0 04 1.2 4a -1 '"4"' '$(id)' 9999999999; do
     expect "BUILD in version.env must" 0.11 "$bad" "refuses the build number \"$bad\""
     expect "BUILD in version.env must" 0.11 "$bad" "an ordinary build refuses it too" ./build.sh

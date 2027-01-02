@@ -42,9 +42,9 @@ if [ ! -f "$work/id" ]; then
         grep -qF -- "$3" "$1" || fail "could not change $(basename "$1")"
     }
     change "$work/repo/build.sh" "s/io\.github\.ayudovin\.proofly/$id/" "<string>$id</string>"
-    change "$work/repo/scripts/make-feed.sh" "s/io\.github\.ayudovin\.proofly/$id/g" "= $id ]"
-    change "$work/repo/scripts/make-disk-image.sh" "s/io\.github\.ayudovin\.proofly/$id/" "identifier \\\"$id"
-    if grep -q 'io\.github\.ayudovin\.proofly' "$work/repo/build.sh" "$work/repo/scripts/make-feed.sh" "$work/repo/scripts/make-disk-image.sh"; then fail "the real bundle ID is still there"; fi
+    change "$work/repo/scripts/make-feed.sh" "s/io\.github\.ayudovin\.proofly/$id/g" "bundleIdentifier>$id<"
+    change "$work/repo/scripts/check-app.sh" "s/io\.github\.ayudovin\.proofly/$id/g" "identifier \\\"$id"
+    if grep -q 'io\.github\.ayudovin\.proofly' "$work/repo/build.sh" "$work/repo/scripts/make-feed.sh" "$work/repo/scripts/make-disk-image.sh" "$work/repo/scripts/check-app.sh"; then fail "the real bundle ID is still there"; fi
     change "$code/ProoflyCore/OldSettings.swift" "s/\"local\.proofly\.app\"/\"$id-old\"/" "bundleID = \"$id-old\""
     change "$code/ProoflyCore/ModelDownload.swift" "s|https://huggingface[^\"]*|http://127.0.0.1:$port/model.bin|" "$port/model.bin"
     change "$code/ProoflyCore/ModelDownload.swift" "s/size: 2_740_937_888/size: 40_000_000/" "40_000_000"
@@ -54,6 +54,7 @@ if [ ! -f "$work/id" ]; then
     change "$code/Proofly/main.swift" "s/^( *)withExtendedLifetime/\1TestDriver.start(controller)\n&/" "TestDriver.start"
     cp scripts/update-test/TestDriver.swift "$code/Proofly/"
 
+    export NEW_CACHES=$dir/new-caches  # one for all calls of the scripts below
     password=$(openssl rand -hex 16)
     keys=$work/repo/scripts/release-keys.sh
     printf '%s\n' "$password" "$password" | "$keys" create-certificate "$work/keys" > /dev/null
@@ -73,10 +74,10 @@ if [ ! -f "$work/id" ]; then
         mkdir "$work/$name"
         mv "$work/repo/build/release/Proofly.app" "$work/$name/"
     done
-    "$work/repo/scripts/make-disk-image.sh" "$work/B/Proofly.app" "$work/www/Proofly.dmg" > "$dir/build.log" 2>&1 || { cat "$dir/build.log"; fail "making the disk image"; }
+    "$work/repo/scripts/make-disk-image.sh" --test-feed "$feed" "$work/B/Proofly.app" "$work/www/Proofly.dmg" > "$dir/build.log" 2>&1 || { cat "$dir/build.log"; fail "making the disk image"; }
     mkdir "$work/feed"
     ln "$work/www/Proofly.dmg" "$work/feed/"
-    make_feed() { printf '%s\n' "$password" | "$keys" update-key "$work/update/proofly-update-key.backup" 2>/dev/null | "$work/repo/scripts/make-feed.sh" "$@" "http://127.0.0.1:$port" > "$dir/build.log" 2>&1; }
+    make_feed() { printf '%s\n' "$password" | "$work/repo/scripts/make-feed.sh" "$@" "http://127.0.0.1:$port" "$work/update/proofly-update-key.backup" > "$dir/build.log" 2>&1; }
     no_feed() {  # what is wrong, text of the message, arguments for make-feed.sh
         local what=$1 wanted=$2; shift 2
         if make_feed "$@"; then fail "a feed for $what"; fi

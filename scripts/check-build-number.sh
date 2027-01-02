@@ -1,6 +1,7 @@
 #!/bin/sh
 # Stops if VERSION or BUILD in version.env is not higher than in every release. Updates rely on BUILD always increasing.
 # Releases are the tags v* on origin, and each has its own version.env. Run this before tagging the new one.
+# With a commit as argument, the tag of this version may already be there, if it is on that commit: an upload was interrupted.
 set -e
 cd "$(dirname "$0")/.."
 . ./scripts/version.sh
@@ -32,6 +33,7 @@ last=0
 last_version=0.0
 for ref in $(git for-each-ref --format='%(refname)' refs/releases); do
     name=${ref#refs/releases/}
+    [ -z "$1" ] || [ "$name $(git rev-parse "$ref^{commit}")" != "v$VERSION $1" ] || continue
     number=$(git show "$ref:version.env" | value_of BUILD)
     version=$(git show "$ref:version.env" | value_of VERSION)
     is_build "$number" || { echo "Release $name has no valid BUILD in version.env." >&2; exit 1; }

@@ -22,12 +22,24 @@ After 5 minutes without a check it goes to sleep and keeps about 0.4 GB. The fir
 **Apple has not checked this app.** Proofly is not signed with an Apple developer account, so macOS blocks it the first time you open it.
 Continue only if you trust this project. You can also read the code and build it yourself.
 
+Download `Proofly.dmg` only from <https://github.com/ayudovin/proofly/releases>. There is no other source.
+
 1. Open `Proofly.dmg` and drag **Proofly** onto **Applications**. Then eject the disk image.
-2. Open Proofly from Applications. macOS says that Proofly was not opened, because Apple could not verify that it is free of malware.
+2. Before you open Proofly for the first time, check who signed it. Paste this into Terminal:
+
+   ```sh
+   codesign --verify --deep --strict -R='identifier "io.github.ayudovin.proofly" and certificate leaf = H"THE-FINGERPRINT-COMES-WITH-THE-FIRST-RELEASE"' /Applications/Proofly.app && echo "This is Proofly, signed by the project"
+   ```
+
+   Go on only if the answer is just `This is Proofly, signed by the project`. After any other answer, do not open it: delete it, download it again
+   and repeat the check. If it fails again, please [report it](https://github.com/ayudovin/proofly/issues).
+   A checksum on the download page would not help if somebody took over the project's GitHub account, because they could change it together
+   with the file. They could change this page too, so compare the long number with an older copy of it if you have one.
+3. Open Proofly from Applications. macOS says that Proofly was not opened, because Apple could not verify that it is free of malware.
    Click **Done**, not **Move to Trash**.
-3. Open **System Settings → Privacy & Security** and scroll down to **Security**. Next to the message that Proofly was blocked, click **Open Anyway**.
-   The button is there for about an hour after step 2. If it is gone, open Proofly again.
-4. macOS asks once more. Click **Open** or **Open Anyway**, and enter your login password if macOS asks for it.
+4. Open **System Settings → Privacy & Security** and scroll down to **Security**. Next to the message that Proofly was blocked, click **Open Anyway**.
+   The button is there for about an hour after step 3. If it is gone, open Proofly again.
+5. macOS asks once more. Click **Open** or **Open Anyway**, and enter your login password if macOS asks for it.
 
 You do this only once. These are [Apple's own steps](https://support.apple.com/en-us/102445) for such apps. Then [set up Proofly](#set-up).
 
@@ -173,7 +185,8 @@ To avoid this, build with your own certificate: `SIGN_IDENTITY="Apple Developmen
 it again while it was running, quit it and open the new build. Otherwise install or build it again. To see which file is meant:
 `codesign --verify --deep --strict --verbose=2 build/Proofly.app`
 If it only mentions Finder information or a resource fork, for example after you gave Proofly its own icon, that is not the reason: Proofly
-ignores both. This check was tested only on macOS 27.3.1.
+ignores both. The check [before the first start](#download) does not ignore them, but a new copy from the disk image has neither.
+This was tested only on macOS 27.3.1.
 
 **Use another model.** Any GGUF chat model that llama.cpp supports can be tried:
 `defaults write io.github.ayudovin.proofly modelPath /path/to/model.gguf`
@@ -201,6 +214,7 @@ swift run CoreChecks                                              # logic, clipb
 ./scripts/check-build-number-test.sh                              # version and build number rules
 ./scripts/settings-copy-test.sh                                   # a small copy of the app takes over the old settings, made-up IDs
 ./scripts/release-signing-test.sh                                 # keys, backups and releases, with throwaway keys
+./scripts/release-test.sh                                         # the release command, with throwaway keys and a stand-in for GitHub
 ./scripts/update-test.sh [model.gguf]                             # warn on the disk image, and update a copy with made-up IDs from a local server; its windows take the focus
 build/Proofly.app/Contents/MacOS/Proofly --check "I has a apple"   # try the model on some text
 build/Proofly.app/Contents/MacOS/Proofly --e2e                     # type, suggest and replace in Proofly's own window
@@ -210,7 +224,7 @@ build/Proofly.app/Contents/MacOS/Proofly --paste-check             # replace in 
 
 **Version:** `version.env` holds the version and the build number, and nothing else sets them. Raise both for every release.
 
-**Releases:** `./build.sh --release` signs with the release certificate and stops without it. See [Releasing](docs/releasing.md).
+**Releases:** the owner makes them with `./scripts/release.sh`, see [Releasing](docs/releasing.md). `./scripts/release.sh --dry-run` tries it with throwaway keys.
 You do not need any certificate or key for an ordinary `./build.sh`. Only release builds look for updates.
 
 **Adding a language:** add it to `Language.enabled` in `Language.swift` and give it a few worked examples in

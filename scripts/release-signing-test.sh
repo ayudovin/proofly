@@ -4,12 +4,13 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 dir=$(mktemp -d)
-trap 'rm -rf "$dir"' EXIT
+trap 'for open in "$dir/open" "$dir"/tmp/proofly-image.*/open; do hdiutil detach -quiet -force "$open" 2>/dev/null || true; done; rm -rf "$dir"' EXIT
 mkdir "$dir/tmp"
 export TMPDIR=$dir/tmp  # shows what the scripts leave behind
 trap 'exit 1' INT TERM
 fail() { echo "FAIL $1"; exit 1; }
 ok() { echo "ok   $1"; }
+export NEW_CACHES=$dir/new-caches  # one for all calls of the scripts below. A release does not take it.
 keychain_settings() { security default-keychain; security login-keychain; security list-keychains; security dump-trust-settings; security dump-trust-settings -d; } 2>&1
 before=$(keychain_settings || true)
 
@@ -19,13 +20,14 @@ update_password="e $(openssl rand -hex 12)"
 repo=$dir/repo
 keys=$repo/scripts/release-keys.sh
 mkdir "$repo"
-cp -R Package.swift Sources assets scripts build.sh release-certificate.env update.env .gitignore "$repo/"
+cp -R Package.swift README.md Sources assets scripts build.sh release-certificate.env update.env .gitignore "$repo/"
 # Use the llama.cpp archive from an earlier build instead of downloading it again. The build checks it.
 mkdir "$repo/.build"
 for archive in .build/llama-*.tar.gz; do [ ! -f "$archive" ] || cp "$archive" "$repo/.build/"; done
 # --release asks origin for earlier releases. Here there are none.
 git init -q --bare "$dir/origin"
 git init -q "$repo"
+git -C "$repo" config maintenance.auto false  # it would still write in the background when the folder is removed
 git -C "$repo" remote add origin "$dir/origin"
 
 stops() {  # text the output must have, name of the check, command. Standard input goes to the command.
@@ -119,7 +121,7 @@ for flag in assume-unchanged skip-worktree; do
     printf 'VERSION=0.9\nBUILD=9\n' > "$repo/version.env"
     stops "told to ignore changes" "a release with a file marked $flag stops" release "$dir/one.keychain-db"
     git -C "$repo" update-index --no-$flag version.env
-    git -C "$repo" checkout -q version.env
+    printf 'VERSION=0.8\nBUILD=8\n' > "$repo/version.env"  # Git can miss a change of the same size within one second
 done
 
 stops "needs the public update key" "a release without the update key stops" release "$dir/one.keychain-db"
@@ -151,14 +153,39 @@ echo "this is not Swift" > "$repo/Sources/Proofly/Hidden.swift"
 KEEP_UNLOCKED=1 release "$dir/one.keychain-db" > "$dir/log" 2>&1 || { cat "$dir/log"; fail "release build"; }
 if is_locked "$dir/one.keychain-db"; then fail "KEEP_UNLOCKED has no effect"; fi
 mv "$app" "$dir/one.app"
+# Copies of the release with another signature or other settings, for the disk image
+sign_copy() {  # keychain, certificate, bundle ID, app
+    plutil -replace CFBundleIdentifier -string "$3" "$4/Contents/Info.plist"
+    ( . scripts/private-keychain-home.sh; trap remove_private_home EXIT; make_private_home "$1"; HOME=$PRIVATE_HOME codesign --force --sign "$2" "$4" 2>/dev/null )
+}
+for copy in other-id other-certificate test-build other-feed; do cp -R "$dir/one.app" "$dir/$copy.app"; done
+sign_copy "$dir/one.keychain-db" "$certificate" io.github.ayudovin.proofly.other "$dir/other-id.app"
+plutil -replace SUFeedURL -string https://example.com/appcast.xml "$dir/other-feed.app/Contents/Info.plist"
+sign_copy "$dir/one.keychain-db" "$certificate" io.github.ayudovin.proofly "$dir/other-feed.app"
+plutil -replace SUFeedURL -string https://example.com/appcast.xml "$dir/test-build.app/Contents/Info.plist"
+plutil -insert ProoflyTestBuild -bool true "$dir/test-build.app/Contents/Info.plist"
+sign_copy "$dir/one.keychain-db" "$certificate" io.github.ayudovin.proofly "$dir/test-build.app"
+printf '%s\n' "$password" | "$keys" restore "$dir/other/proofly-certificate.backup" "$dir/another.keychain-db" > /dev/null
+sign_copy "$dir/another.keychain-db" "$(sed -n 's/^Certificate SHA-1: *//p' "$dir/other/public.txt")" io.github.ayudovin.proofly "$dir/other-certificate.app"
+for copy in other-id other-certificate test-build other-feed; do codesign --verify --deep --strict "$dir/$copy.app" || fail "the signature of $copy.app"; done
 uuid() { otool -l "$1" | awk '$1 == "uuid" { print $2 }'; }
 [ "$(uuid "$dir/one.app/Contents/Helpers/llama-server")" = "$(uuid "$dir/adhoc.app/Contents/Helpers/llama-server")" ] || fail "the release has the changed llama-server"
 ok "a release takes nothing from earlier builds or ignored files"
 rm "$dir/one.keychain-db"
 printf '%s\n' "$password" | "$keys" restore "$backup" "$dir/two.keychain-db" > /dev/null
 version 0.9 9
-SWIFT_EXEC=/usr/bin/false release "$dir/two.keychain-db" > "$dir/log" 2>&1 || { cat "$dir/log"; fail "second release build, with a variable that must have no effect"; }
-ok "the environment does not change a release"
+# Settings of a user that would hide origin, leave a file out of the build or stop a download, and a look at the folders that swift gets
+mkdir -p "$dir/home/.config/git" "$dir/looks"
+printf '[url "%s"]\n\tinsteadOf = %s\n' "$dir/missing" "$dir/origin" > "$dir/home/.gitconfig"
+echo "assets export-ignore" > "$dir/home/.config/git/attributes"
+echo "--no-such-option" > "$dir/home/.curlrc"
+printf '#!/bin/sh\nprintf "%%s\\n" "$HOME" "$CFFIXED_USER_HOME" "$CLANG_MODULE_CACHE_PATH" "$xcrun_db" >> "%s"\nexec /usr/bin/swift "$@"\n' "$dir/swift-folders" > "$dir/looks/swift"
+chmod +x "$dir/looks/swift"
+use_path "$dir/looks:"
+HOME=$dir/home SWIFT_EXEC=/usr/bin/false release "$dir/two.keychain-db" > "$dir/log" 2>&1 || { cat "$dir/log"; fail "second release build, with settings and a variable that must have no effect"; }
+[ -s "$dir/swift-folders" ] && ! grep -qvE "^$dir/tmp/+proofly-release\." "$dir/swift-folders" || fail "a release uses other caches: $(sort -u "$dir/swift-folders")"
+use_path ""
+ok "variables, settings and caches of the user do not change a release"
 is_locked "$dir/two.keychain-db" || fail "a release leaves the keychain unlocked"
 mv "$app" "$dir/two.app"
 
@@ -200,25 +227,72 @@ libraries=$(otool -L "$dir/two.app/Contents/MacOS/Proofly" | sed -n 's/^	\(.*\) 
 ok "a release has the update key and the feed address, an ordinary build has neither, and variables change neither"
 mkdir "$dir/feed"
 ditto -ck --keepParent "$dir/two.app" "$dir/feed/two.zip"
-stops "must hold Proofly.app" "a feed for an app with another name is refused" "$repo/scripts/make-feed.sh" "$dir/feed" https://example.com < <(printf '%s\n' "$update_key")
+stops "must hold Proofly.app" "a feed for an app with another name is refused" "$repo/scripts/make-feed.sh" "$dir/feed" https://example.com "$update_backup" < <(printf '%s\n' "$update_password")
 mkdir "$dir/pack"
 cp -R "$dir/two.app" "$dir/pack/Proofly.app"
 rm "$dir/feed/two.zip"
 ditto -ck --keepParent "$dir/pack/Proofly.app" "$dir/feed/Proofly.zip"
-printf '%s\n' "$update_key" | "$repo/scripts/make-feed.sh" "$dir/feed" https://example.com > "$dir/log" 2>&1 || { cat "$dir/log"; fail "making the feed of a release"; }
+printf '%s\n' "$update_password" | "$repo/scripts/make-feed.sh" "$dir/feed" https://example.com "$update_backup" > "$dir/log" 2>&1 || { cat "$dir/log"; fail "making the feed of a release"; }
 ok "a release gets a signed feed"
+
+# The check in the README
+check_copy() { sed -n 's/^ *\(codesign .*certificate leaf = .*\)/\1/p' README.md | sed "s|H\"[^\"]*\"|H\"$certificate\"|; s|/Applications/Proofly.app|$1|" | sh 2>&1; }
+answer="This is Proofly, signed by the project"
+[ "$(check_copy "$dir/two.app")" = "$answer" ] || fail "the check in the README refuses a release: $(check_copy "$dir/two.app")"
+cp -R "$dir/two.app" "$dir/changed.app"
+echo x >> "$dir/changed.app/Contents/Resources/AppIcon.icns"
+for copy in changed other-id other-certificate adhoc; do case "$(check_copy "$dir/$copy.app" || true)" in *"$answer"*) fail "the check in the README accepts $copy.app" ;; esac; done
+grep -q "&& echo \"$answer\"$" README.md || fail "the README has another answer"
+(certificate=THE-FINGERPRINT; case "$(check_copy "$dir/two.app" || true)" in *"$answer"*) fail "the check accepts anything without a fingerprint" ;; esac) || exit 1
+cp -R "$dir/two.app" "$dir/icon.app"
+xattr -wx com.apple.FinderInfo 0000000000000000040000000000000000000000000000000000000000000000 "$dir/icon.app"
+case "$(check_copy "$dir/icon.app" || true)" in *"Finder information"*) ;; *) fail "Finder information gives another answer: $(check_copy "$dir/icon.app" || true)" ;; esac
+ok "the check in the README accepts only an unchanged release with the right certificate"
 
 # The disk image
 image=$repo/scripts/make-disk-image.sh
 disks_before=$(hdiutil info | grep -c '^/dev/' || true)
 stops "not signed as Proofly" "an ad-hoc build gets no disk image" "$image" "$dir/adhoc.app" "$dir/adhoc.dmg"
-cp -R "$dir/two.app" "$dir/changed.app"
-echo x >> "$dir/changed.app/Contents/Resources/AppIcon.icns"
 stops "sealed resource" "a changed app gets no disk image" "$image" "$dir/changed.app" "$dir/changed.dmg"
-[ ! -e "$dir/adhoc.dmg" ] && [ ! -e "$dir/changed.dmg" ] || fail "a refused app left a disk image"
-"$image" "$dir/two.app" "$dir/Proofly.dmg" > "$dir/log" 2>&1 || { cat "$dir/log"; fail "disk image"; }
+stops "not signed as Proofly" "nor does one with another certificate" "$image" "$dir/other-certificate.app" "$dir/refused.dmg"
+stops "not signed as Proofly" "nor one with another bundle ID" "$image" "$dir/other-id.app" "$dir/refused.dmg"
+stops "is a test build" "nor a test build" "$image" "$dir/test-build.app" "$dir/refused.dmg"
+stops "is not a test build for" "nor a test build for another address" "$image" --test-feed https://example.com/other.xml "$dir/test-build.app" "$dir/refused.dmg"
+stops "is not a test build for" "a release is no test build" "$image" --test-feed https://example.com/appcast.xml "$dir/two.app" "$dir/refused.dmg"
+stops "at another address" "nor one with another feed address" "$image" "$dir/other-feed.app" "$dir/refused.dmg"
+stops "The app is version 0.8 (8)" "nor an old version" "$image" "$dir/one.app" "$dir/refused.dmg"
+ln -s "$dir/two.app" "$dir/link.app"
+stops "only a link" "nor a link" "$image" "$dir/link.app" "$dir/refused.dmg"
+stops "only a link" "nor a link with a slash" "$image" "$dir/link.app/" "$dir/refused.dmg"
+stops "must end in .dmg" "the name must end in .dmg" "$image" "$dir/two.app" "$dir/refused"
+expect_certificate ""
+stops "does not name the release certificate" "no disk image without an expected certificate" "$image" "$dir/two.app" "$dir/refused.dmg"
+expect_certificate "$certificate"
+use_update_key "$(openssl rand -base64 32)"
+stops "another public update key" "nor with another update key" "$image" "$dir/two.app" "$dir/refused.dmg"
+use_update_key "$public_key"
+# Something goes wrong while the image is made. A copy of the script finds these programs first.
+mkdir "$dir/wrong"
+with_program() {  # name, what it does
+    printf '#!/bin/sh\n%s\n' "$2" > "$dir/wrong/$1"
+    chmod +x "$dir/wrong/$1"
+    sed "s|^PATH=|PATH=$dir/wrong:|" scripts/make-disk-image.sh > "$image"
+}
+with_program cp '/bin/cp "$@" && echo x >> "$3/Contents/Resources/AppIcon.icns"'
+PATH=$dir/wrong:$PATH stops "not signed as Proofly" "a change on the way into the image is found" "$image" "$dir/two.app" "$dir/refused.dmg"
+with_program cp 'ln -s "$2" "$3"'
+PATH=$dir/wrong:$PATH stops "only a link" "so is a link in the image" "$image" "$dir/two.app" "$dir/refused.dmg"
+rm "$dir/wrong/cp"
+with_program hdiutil '[ "$1" != detach ] || exit 1; exec /usr/bin/hdiutil "$@"'
+PATH=$dir/wrong:$PATH stops "could not be closed" "an image that cannot be closed is not finished" "$image" "$dir/two.app" "$dir/refused.dmg"
+for open in "$dir"/tmp/proofly-image.*/open; do hdiutil detach -quiet -force "$open"; rm -rf "$(dirname "$open")"; done
+[ ! -e "$dir/adhoc.dmg" ] && [ ! -e "$dir/changed.dmg" ] && [ ! -e "$dir/refused.dmg" ] && [ ! -e "$dir/refused" ] || fail "a refused app left a disk image"
+cp scripts/make-disk-image.sh "$image"
+# These programs must not be used.
+for name in codesign hdiutil mktemp plutil cp mv; do printf '#!/bin/sh\nexit 1\n' > "$dir/wrong/$name"; chmod +x "$dir/wrong/$name"; done
+PATH=$dir/wrong:$PATH "$image" "$dir/two.app" "$dir/Proofly.dmg" > "$dir/log" 2>&1 || { cat "$dir/log"; fail "disk image"; }
 sum=$(shasum "$dir/Proofly.dmg")
-stops "already exists" "an existing disk image is not replaced" "$image" "$dir/one.app" "$dir/Proofly.dmg"
+stops "already exists" "an existing disk image is not replaced" "$image" "$dir/two.app" "$dir/Proofly.dmg"
 [ "$sum" = "$(shasum "$dir/Proofly.dmg")" ] || fail "the disk image changed"
 mkdir "$dir/open"
 hdiutil attach -quiet -readonly -nobrowse -noautoopen -mountpoint "$dir/open" "$dir/Proofly.dmg"
