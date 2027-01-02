@@ -15,7 +15,7 @@ enum PermissionCheck {
 
     static func run() -> Never {
         // Ignores what this user turned on or off, without saving anything.
-        UserDefaults.standard.setVolatileDomain(["apps": [String: Bool]()], forName: UserDefaults.argumentDomain)
+        UserDefaults.standard.setVolatileDomain(["apps": [String: Bool](), "enabled": true], forName: UserDefaults.argumentDomain)
         let chosen = "local.proofly.check.chosen", other = "local.proofly.check.other", terminal = "com.apple.Terminal"
         var failures = 0
         func check(_ name: String, _ ok: Bool) {
@@ -42,6 +42,14 @@ enum PermissionCheck {
         check("Proofly's own window needs no permission", controller(.denied).monitor.shouldWatch?(.current) == true)
         check("the menu offers to allow only an app that was left out", offersToAllow(.chosenApps, other) && !offersToAllow(.chosenApps, chosen)
             && !offersToAllow(.chosenApps, terminal) && !offersToAllow(.allApps, other) && !offersToAllow(.denied, other))
+        func firstLine(_ access: TextAccess, _ status: String) -> String? {
+            let menu = NSMenu(), app = controller(access)
+            app.status = status
+            app.menuNeedsUpdate(menu)
+            return menu.items.first?.title
+        }
+        check("the menu does not say ready without permission", firstLine(.denied, "Ready") == "Setup is not finished"
+            && firstLine(.chosenApps, "Ready") == "Ready" && firstLine(.allApps, "Ready") == "Ready" && firstLine(.denied, "An error") == "An error")
         func status(_ access: TextAccess, last: String, wanted: String? = nil) -> AccessStatus {
             let app = controller(access)
             app.lastApp = OtherApp(last)

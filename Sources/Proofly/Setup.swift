@@ -10,6 +10,8 @@ final class SetupState: ObservableObject {
     @Published var model: Model
     @Published var status: AccessStatus
     @Published var askedForAccess = false
+    /// The room on the screen. With less than the text needs, the steps scroll.
+    @Published var maxHeight = CGFloat.infinity
     var modelReady: () -> Void = {}
     /// The app whose menu item opened the window.
     var wanted: AccessStatus.App?
@@ -89,25 +91,32 @@ struct SetupView: View {
     var close: () -> Void = {}
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            HStack(spacing: 14) {
-                Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 60, height: 60).accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(heading.title).font(.title2.bold())
-                    Text(heading.subtitle)
-                        .foregroundStyle(.secondary)
+        NeededHeight(max: state.maxHeight) {
+            VStack(alignment: .leading, spacing: 18) {
+                HStack(spacing: 14) {
+                    Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 60, height: 60).accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(heading.title).font(.title2.bold())
+                        Text(heading.subtitle)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 18) {
+                        step(1, "Download the language model", done: state.model == .ready) { modelDetails }
+                        step(2, "Allow access to text in other apps", done: state.status.isReady) { accessDetails }
+                    }
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                HStack {
+                    Spacer()
+                    Button("Try It Out", action: tryIt).disabled(state.model != .ready)
+                    Button(state.isReady ? "Done" : "Later", action: close).keyboardShortcut(.defaultAction)
                 }
             }
-            step(1, "Download the language model", done: state.model == .ready) { modelDetails }
-            step(2, "Allow access to text in other apps", done: state.status.isReady) { accessDetails }
-            HStack {
-                Spacer()
-                Button("Try It Out", action: tryIt).disabled(state.model != .ready)
-                Button(state.isReady ? "Done" : "Later", action: close).keyboardShortcut(.defaultAction)
-            }
+            .padding(24)
+            .frame(width: 480)
         }
-        .padding(24)
-        .frame(width: 480)
     }
 
     /// Without the model, both steps are still the news.
@@ -177,6 +186,53 @@ struct SetupView: View {
 
     private func note(_ text: String) -> Text { Text(text).foregroundColor(.secondary) }
     private func size(_ bytes: Int64) -> String { bytes.formatted(.byteCount(style: .file)) }
+}
+
+/// Takes the height that all the text needs, up to `max`. Otherwise the window gets the smallest height that SwiftUI accepts, which cuts text.
+private struct NeededHeight: Layout {
+    let max: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let needed = subviews[0].sizeThatFits(ProposedViewSize(width: proposal.width, height: nil))
+        return CGSize(width: needed.width, height: min(needed.height, max))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews[0].place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
+    }
+}
+
+/// Grows and shrinks with its text, and stays on the screen.
+class SetupWindow: NSWindow {
+    private let state: SetupState
+    /// The part of the screen without the menu bar and the Dock.
+    var area: NSRect? { (screen ?? .main)?.visibleFrame }
+
+    init(_ state: SetupState, tryIt: @escaping () -> Void, close: @escaping () -> Void) {
+        self.state = state
+        super.init(contentRect: .zero, styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        contentViewController = NSHostingController(rootView: SetupView(state: state, tryIt: tryIt, close: close))
+        title = "Proofly Setup"
+        isReleasedWhenClosed = false
+        NotificationCenter.default.addObserver(self, selector: #selector(useRoom), name: NSWindow.didChangeScreenNotification, object: self)
+        NotificationCenter.default.addObserver(self, selector: #selector(stayOnScreen), name: NSWindow.didResizeNotification, object: self)
+        useRoom()
+        if let size = contentView?.fittingSize { setContentSize(size) }  // otherwise it is centered while it is still empty
+        center()
+    }
+
+    @objc private func useRoom() {
+        guard let area else { return }
+        let room = contentRect(forFrameRect: area).height
+        if state.maxHeight != room { state.maxHeight = room }
+    }
+
+    /// The window grows downwards, which could hide its buttons.
+    @objc private func stayOnScreen() {
+        guard let area else { return }
+        let bottom = max(area.minY, min(frame.minY, area.maxY - frame.height))
+        if frame.minY != bottom { setFrameOrigin(NSPoint(x: frame.minX, y: bottom)) }
+    }
 }
 
 /// `Proofly --setup-snapshots <folder>`: saves pictures of the setup window in each state and for each macOS version.

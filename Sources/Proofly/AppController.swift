@@ -18,7 +18,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
     private var replacing = false
     private var dismissed: Set<String> = []
     private var cache: [String: (fix: String?, improved: String?)] = [:]
-    private var status = "Starting the model…"
+    var status = "Starting the model…"
     var lastApp: NSRunningApplication?
     private var tryWindow: NSWindow?
     let setup: SetupState
@@ -299,7 +299,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
             item.state = on ? .on : .off
             menu.addItem(item)
         }
-        add(enabled ? status : "Off", nil)
+        // The model can be ready while access is missing.
+        add(!enabled ? "Off" : status == "Ready" && permission.access() == .denied ? "Setup is not finished" : status, nil)
         if !setup.isComplete { add("Finish Setup…", #selector(showSetup)) }
         if clipboard.isActive { add("Restore Previous Clipboard", #selector(restoreClipboard)) }
         menu.addItem(.separator())
@@ -359,13 +360,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
     private func openSetup(for app: AccessStatus.App?) {
         setup.wanted = app
         if setupWindow == nil {
-            let view = SetupView(state: setup, tryIt: { [weak self] in self?.showTryWindow() }, close: { [weak self] in self?.setupWindow?.close() })
-            let window = NSWindow(contentViewController: NSHostingController(rootView: view))
-            window.styleMask = [.titled, .closable]
-            window.title = "Proofly Setup"
-            window.isReleasedWhenClosed = false
+            let window = SetupWindow(setup, tryIt: { [weak self] in self?.showTryWindow() }, close: { [weak self] in self?.setupWindow?.close() })
             window.delegate = self
-            window.center()
             setupWindow = window
         }
         setup.watch()

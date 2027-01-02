@@ -15,6 +15,12 @@ func checkPermission() {
     check("27.3 uses the words on the buttons", ["Recently Requested", "Choose App…", "Choose Apps", "Always", "Ask First", "Override System Protections"]
         .allSatisfy(text.contains) && !text.contains("At Any Time"))
 
+    check("macOS adds apps as Ask First, so the steps say to change that", text.contains("Set each one to Always; macOS adds it as Ask First")
+        && [AccessStatus.works(in: "Notes"), .notYet(in: "Notes")].allSatisfy { $0.details[1].contains("set") && $0.details[1].contains("to Always; macOS adds it as Ask First") }
+        && ![AccessStatus.works(in: "Notes"), .notYet(in: "Notes"), .unknown].flatMap(\.details).joined().contains("Leave"))
+    check("older versions have no such setting, so the steps do not name it", [page(26, 0), page(27, 2)]
+        .allSatisfy { page in !["Always", "Ask First"].contains(where: page.steps[0].contains) })
+
     check("without permission nothing is read", TextAccess(trusted: false, allApps: nil) == .denied && TextAccess(trusted: false, allApps: false) == .denied)
     check("older versions allow every app", TextAccess(trusted: true, allApps: nil) == .allApps)
     check("27.3 tells every app from chosen apps", TextAccess(trusted: true, allApps: true) == .allApps && TextAccess(trusted: true, allApps: false) == .chosenApps)
